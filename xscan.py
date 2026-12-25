@@ -125,6 +125,12 @@ TG_TOKEN = CFG['telegram']['bot_token']
 TG_CHAT = str(CFG['telegram']['chat_id'])
 BOT_USERNAME = str(CFG.get('bot_username') or 'your_bot_username').lstrip('@')
 
+
+def allowed_user(user_id):
+    """Optional allowlist of Telegram numeric user ids; empty means any member of TG_CHAT."""
+    ids = CFG.get('allowed_user_ids') or []
+    return (not ids) or (str(user_id) in {str(x) for x in ids})
+
 CAT = {
     'new_project': '新项目',
     'token_launch': '发币',
@@ -351,7 +357,7 @@ def beat(section, **kw):
 
 # ---------- HTTP ----------
 def _curl_json(url, headers=None, data_file=None, timeout=40, retries=4):
-    tmp = '/tmp/xs-resp-%d-%d.json' % (os.getpid(), threading.get_ident())
+    tmp = os.path.join(tempfile.gettempdir(), 'xs-resp-%d-%d.json' % (os.getpid(), threading.get_ident()))
     cmd = ['curl', '-s', '-o', tmp, '-w', '%{http_code}', '--max-time', str(timeout)]
     for k, v in (headers or {}).items():
         cmd += ['-H', '%s: %s' % (k, v)]
@@ -846,7 +852,7 @@ def deepseek_json(messages, max_tokens=1200, timeout=90):
     thinking = ai.get('thinking')
     if thinking:
         body['thinking'] = {'type': thinking} if isinstance(thinking, str) else thinking
-    tmp = '/tmp/xs-ds-%d-%d.json' % (os.getpid(), threading.get_ident())
+    tmp = os.path.join(tempfile.gettempdir(), 'xs-ds-%d-%d.json' % (os.getpid(), threading.get_ident()))
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(body, f, ensure_ascii=False)
     code, data = _curl_json(
@@ -3095,6 +3101,9 @@ def handle_update(con, u):
         m = u['message']
         chat_id = m['chat']['id']
         text = (m.get('text') or '').strip()
+        if str(chat_id) != str(TG_CHAT) or not allowed_user((m.get('from') or {}).get('id')):
+            log('ignored Telegram message from unauthorized chat/user')
+            return
         await_key = 'await_watch_%s' % chat_id
         note_key = 'await_note_%s' % chat_id
         handle_key = 'await_handle_%s' % chat_id
@@ -3446,6 +3455,10 @@ def handle_update(con, u):
         data = cq.get('data') or ''
         chat_id = cq['message']['chat']['id']
         msg_id = cq['message']['message_id']
+        if str(chat_id) != str(TG_CHAT) or not allowed_user((cq.get('from') or {}).get('id')):
+            tg_call('answerCallbackQuery', {'callback_query_id': cq['id'], 'text': '未授权'})
+            log('ignored Telegram callback from unauthorized chat/user')
+            return
         if data.startswith('f:'):
             tg_call('answerCallbackQuery', {'callback_query_id': cq['id'], 'text': '已在关注列表'})
         elif data.startswith('w:'):

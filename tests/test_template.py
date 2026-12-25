@@ -40,6 +40,8 @@ def main():
     check(cfg["telegram"]["bot_token"].startswith("PASTE_"), "example bot token is a placeholder")
     check(cfg["telegram"]["chat_id"].startswith("PASTE_"), "example chat id is a placeholder")
     check(cfg["queries"] and len(cfg["queries"]) == 12, "example has 12 starter queries")
+    check(sum(1 for q in cfg["queries"] if q.get("enabled")) == 2,
+          "example enables only two starter queries")
     ids = [q["id"] for q in cfg["queries"]]
     check(len(ids) == len(set(ids)), "query ids are unique")
     check(all(len(q["query"]) <= 512 for q in cfg["queries"]), "all example queries <= 512 chars")
@@ -95,6 +97,17 @@ def main():
         bad_path.write_text(json.dumps(bad, ensure_ascii=False), encoding="utf-8")
         r = run_check_config(bad_path)
         check(r.returncode != 0 and "bot_username" in r.stdout, "unfilled bot username is rejected")
+
+        env = dict(os.environ)
+        env["XSCAN_CONFIG"] = str(good_path)
+        probe = subprocess.run(
+            [sys.executable, "-c",
+             "import xscan; assert xscan.allowed_user(1); "
+             "xscan.CFG['allowed_user_ids']=[2]; assert xscan.allowed_user('2'); "
+             "assert not xscan.allowed_user(3); print('ok')"],
+            cwd=str(ROOT), env=env, text=True, capture_output=True, timeout=30,
+        )
+        check(probe.returncode == 0 and "ok" in probe.stdout, "optional Telegram user allowlist works")
 
     # Files a GitHub repository should contain.
     for f in ("README.md", "LICENSE", "install.sh", "docs/AI_IMPORT.md",

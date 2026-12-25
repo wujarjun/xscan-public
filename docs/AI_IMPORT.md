@@ -19,11 +19,12 @@
    - Twitter API 提供方（tweetapi / twexapi / twitterapi）和对应 key
    - AI API key、模型、api_base；用 DeepSeek 就用默认 api_base
    - Telegram bot token、chat_id、bot_username
-   - 我主要想扫的关键词/主题（如果我暂时没想法，保留示例里 1–2 条 enabled，其余先关掉）
+   - 如果在群里用，还问我的 Telegram 数字用户 id，填进顶层 allowed_user_ids（为空时该 chat 的所有成员都能发命令）
+   - 我主要想扫的关键词/主题（示例默认只开 Q1/Q2；按我的主题增删，先少开几条）
 4. 只用安全的文件编辑方式把值写入 config.json；不要把 key 写进源码、日志、Git commit、命令行历史或回复中。不要把你的命令输出中包含密钥的整段粘出来。
 5. 运行离线检查：XSCAN_CONFIG=<config路径> python3 xscan.py --check-config
    必须通过；如果失败，修到通过再继续。
-6. 再运行 XSCAN_CONFIG=<config路径> python3 xscan.py --selftest。它只做状态读取，检查 Telegram getMe、Twitter balance、AI 调用。若失败，按 README 的故障排查修；不要把错误猜成结论。
+6. 再运行 XSCAN_CONFIG=<config路径> python3 xscan.py --selftest。它会初始化 DB，检查 Telegram getMe、Twitter balance 并实际调用 AI 一次（会消耗少量额度）；不会向 TG_CHAT 发消息，也不验证搜索接口。若失败，按 README 的故障排查修；不要把错误猜成结论。
 7. 运行一次 XSCAN_CONFIG=<config路径> python3 xscan.py --once --no-send，确认真实采集/判读流程能跑通（这一步会消耗 API 额度，但不会发 Telegram）。
 8. 若是 Linux + systemd：sudo bash install.sh 安装到 /opt/xscan 和 /etc/xscan/config.json（它会自动复制仓库根目录里你填好的 config.json；若没有则装示例模板并提示先配置），然后 sudo systemctl enable --now xscan，并用 systemctl is-active xscan、journalctl -u xscan -n 20 验证。注意 install.sh 不覆盖已有 /etc/xscan/config.json；如果它使用了另一个配置路径，确保 systemd 的 XSCAN_CONFIG 指向你填好的文件。
    若没有 systemd：说明用 XSCAN_CONFIG=<config路径> python3 xscan.py --run 的前台/进程管理方式，不要假装 systemd 可用。

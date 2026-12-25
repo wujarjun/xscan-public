@@ -19,13 +19,13 @@
 - **关键词治理**：`/miss <推文>` 漏推分析、候选关键词 `/kw list|ok|no|report`
 - **自检**：`--check-config`（不联网）、`--selftest`（真调用）、`--once --no-send`（真抓取/判读，不发 TG）
 
-> 模板自带 12 条我们使用过的示例查询。它们只是起点，**上线前建议先只开启 1–2 条**，确认费用、关键词质量和你的 API 套餐匹配。
+> 模板自带 12 条我们使用过的示例查询；**示例配置默认只开 Q1/Q2 两条**，其余先设为关闭。确认费用和关键词质量后再按需打开更多。
 
 ## 快速开始
 
 ### 1. 准备
 
-- Linux 服务器（systemd 一键安装；其他系统可以手动 `python3 xscan.py --run`）
+- Linux / POSIX（systemd 一键安装；其他系统可以手动 `python3 xscan.py --run`，本模板未做跨平台端到端验证）
 - Python **3.10+**、`curl`
 - 不需要安装任何第三方 Python 包
 
@@ -55,14 +55,15 @@ chmod 600 config.json
 | `deepseek.model` | 模型名，默认 `deepseek-flash`，按你账号可用模型改 |
 | `telegram.bot_token` | @BotFather 创建的 bot token |
 | `telegram.chat_id` | 接收推送的 chat id（自己的数字 ID 或群组负数 ID） |
-| `telegram.bot_username` | bot 用户名，不带 @；用于「关注」按钮的 deep link |
+| `bot_username`（顶层） | bot 用户名，不带 @；用于「关注」按钮的 deep link |
+| `allowed_user_ids`（顶层，可选） | 允许发命令的 Telegram 数字用户 id 数组；为空时允许 `chat_id` 里任何成员。**bot 在群里时强烈建议填自己的 id** |
 | `queries` | **关键词**搜索数组，见下 |
 
 其他常用项：
 
 - `deepseek.thinking`：DeepSeek 默认 `"disabled"`。如果换的 OpenAI-compatible 端点不接受 `thinking`，设为 `""`。
 - `deepseek.json_mode`：默认 `true`。如果端点不支持 `response_format: {"type":"json_object"}`，设 `false`。
-- `deepseek.price_input_cny_per_million` / `price_output_cny_per_million`：只用于预算显示，按你的模型价格改。
+- `deepseek.price_input_cny_per_million` / `price_output_cny_per_million`：用于预算估算、告警和门禁，按你的模型价格改。
 - `paths`：安装脚本默认使用 `/var/lib/xscan/xscan.db`、`/var/log/xscan`、`/var/lib/xscan`。
 - `digest.times`：6 小时总结的发送时间（默认 `00:00 / 06:00 / 12:00 / 18:00`，北京时间）。
 - `digest.daily_times`：24 小时总结的发送时间（默认 `["08:00"]`）。设成 `[]` 关闭自动 24h。
@@ -115,6 +116,7 @@ chmod 600 config.json
 4. 模板用 **long polling (`getUpdates`)**，不需要公网 webhook，也不需要开放 80/443 入站。
 
 > 小提醒：Telegram 的 chat id、bot token 都相当于权限凭据，别贴到公开群；第一次配置建议先私聊测试。
+> 模板只处理来自 `telegram.chat_id` 的消息，其他 chat 的用户发命令会被忽略；如果在群里使用，请把 `allowed_user_ids` 设成你自己的数字用户 id，避免群成员触发付费 AI 命令。
 
 ### 3. 校验后启动
 
@@ -122,14 +124,14 @@ chmod 600 config.json
 # 不联网：只检查配置结构、占位符和 queries
 XSCAN_CONFIG="$PWD/config.json" python3 xscan.py --check-config
 
-# 会真调 Telegram、Twitter、AI，验证三个连接
+# 会调 Telegram getMe、Twitter 余额和 AI 一次；初始化 DB 并消耗少量 AI 额度；不发 TG 消息、不测搜索
 XSCAN_CONFIG="$PWD/config.json" python3 xscan.py --selftest
 
 # 运行一次采集→判读→写 DB，但不发 Telegram（仍会消耗 API 额度）
 XSCAN_CONFIG="$PWD/config.json" python3 xscan.py --once --no-send
 ```
 
-看到 `config ... OK` 和 selftest 的 `telegram: OK` / `twitter balance: 200` / `deepseek: 200` 后再上线。
+看到 `config ... OK` 和 selftest 的 `telegram: OK` / `twitter balance: 200` / `deepseek: 200` 后再上线。注意 selftest 只验证 token/余额/模型接口，不检查 `chat_id` 是否能收到消息，也不搜索推文；上线后发一下 `/help` 或 `/digest` 验证。
 
 ### 4. systemd 常驻（Linux，推荐）
 
@@ -197,7 +199,8 @@ xscan-public/
 ## 数据与安全
 
 - **不要提交 `config.json`**：`.gitignore` 已忽略；示例配置只有 `PASTE_...` 占位符。
-- 服务器上建议 `chmod 600 config.json`（`install.sh` 用 `root:xscan` / `0640`）。
+- 服务器上建议 `chmod 600 config.json`；`install.sh` 设为 `xscan:xscan` 0600，并让服务有 `/etc/xscan` 写权限，以支持 `/kw ok` 更新动态关键词。
+- **预算不是全局硬上限**：采集/判读前会检查预算，关注列表刷新、`/watchopen`、`/today`、`/watchsum`、`/kw report` 等临时 AI 调用仍可能继续消费。它是费用提醒和采集门禁，不是钱包或账单的硬性上限。
 - 日志、SQLite DB 在 `paths` 指定目录；DB 首次启动自动建表，无需手动导入。
 - 这是研究辅助工具；AI 判读和项目时间可能错，任何资金行动前看原推并自行核对。
 - 关键词搜索依赖提供方；搜索 API 可能漏推，没有任何工具能保证 100% 覆盖。模板的原推链接和 `/miss` 就是为核查准备的。

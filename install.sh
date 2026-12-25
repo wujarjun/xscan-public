@@ -40,23 +40,23 @@ fi
 
 install -d -m 0755 "$APP_DIR"
 install -m 0755 "$SCRIPT_DIR/xscan.py" "$APP_DIR/xscan.py"
-install -d -m 0750 -o root -g xscan "$CONFIG_DIR"
+install -d -m 0750 -o xscan -g xscan "$CONFIG_DIR"
 install -d -m 0750 -o xscan -g xscan "$DATA_DIR" "$LOG_DIR"
 
 if [ ! -f "$CONFIG_FILE" ]; then
   if [ -f "$SCRIPT_DIR/config.json" ]; then
     # The operator already configured the repo-local copy: reuse it (never print it).
-    install -m 0640 -o root -g xscan "$SCRIPT_DIR/config.json" "$CONFIG_FILE"
+    install -m 0600 -o xscan -g xscan "$SCRIPT_DIR/config.json" "$CONFIG_FILE"
     say "已复制你填好的 config.json -> $CONFIG_FILE"
   else
-    install -m 0640 -o root -g xscan "$SCRIPT_DIR/config.example.json" "$CONFIG_FILE"
+    install -m 0600 -o xscan -g xscan "$SCRIPT_DIR/config.example.json" "$CONFIG_FILE"
     CREATED_EXAMPLE=1
     say "已创建配置模板：$CONFIG_FILE"
   fi
 fi
-# Ensure the service user can read the config even if an editor replaced it.
-chown root:xscan "$CONFIG_FILE"
-chmod 0640 "$CONFIG_FILE"
+# The service user owns its config: /kw ok rewrites dynamic_phrases in it.
+chown xscan:xscan "$CONFIG_FILE"
+chmod 0600 "$CONFIG_FILE"
 
 install -m 0644 "$SCRIPT_DIR/systemd/xscan.service" "/etc/systemd/system/${SERVICE_NAME}.service"
 systemctl daemon-reload
@@ -66,7 +66,7 @@ if [ "$CREATED_EXAMPLE" = "1" ]; then
 配置还是占位符。请编辑 $CONFIG_FILE 填入：
   - provider 与对应 Twitter API key
   - deepseek.api_key / model
-  - telegram.bot_token / chat_id / bot_username
+  - telegram.bot_token / chat_id，顶层 bot_username（群里使用还建议填 allowed_user_ids）
   - queries 里选你想启用的关键词查询
 填好并自检后启动：
   sudo XSCAN_CONFIG=$CONFIG_FILE python3 $APP_DIR/xscan.py --check-config
