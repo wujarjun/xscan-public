@@ -1,0 +1,19 @@
+# Secrets and runtime data — never commit these
+config.json
+.env
+*.db
+*.db-shm
+*.db-wal
+*.log
+logs/
+data/
+heartbeat.json
+
+# Python / editor junk
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.idea/
+.vscode/
+.DS_Store

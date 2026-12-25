@@ -1,0 +1,23 @@
+[Unit]
+Description=X Scan - keyword scanner, AI judge, Telegram digest
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=xscan
+Group=xscan
+WorkingDirectory=/opt/xscan
+Environment=PYTHONUNBUFFERED=1
+Environment=XSCAN_CONFIG=/etc/xscan/config.json
+ExecStart=/usr/bin/env python3 /opt/xscan/xscan.py --run
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/xscan /var/log/xscan
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,237 @@
+# X Scan — 关键词扫 X · AI 判读 · Telegram 推送模板
+
+一套可以直接部署的 **X/Twitter 机会扫描器**：
+
+```
+关键词查询 → 抓取推文 → AI 判读/评分 → Telegram 推送 → 关注列表 → 6h / 24h 总结
+```
+
+它是一个**只读研究工具**：不连接钱包、不自动交易，不要求交易所或私钥。所有密钥只放在本地 `config.json`，仓库里只有占位符。
+
+## 功能
+
+- **关键词查询**：在 `config.json` 的 `queries` 里配置自己的 X 搜索语句、抓取间隔、开关
+- **AI 判读**：DeepSeek / OpenAI-compatible API；输出信息星、机会分、优先度、确定性、分类、理由、可行动作
+- **Telegram**：单条高分推送、6 小时定时总结、**24 小时总结**、关注列表、/since、/last
+- **关注列表**：`/watch @handle`，每个账号的新推文自动汇总；支持备注、暂停、屏蔽
+- **待开放状态**：`/watchopen [小时]` 把所有关注账号分成 待开放 / 没开 / 已开 / 人物 / 无法判断；`/today` 只看今天待开放
+- **预算**：记录 X API 与 AI 用量/费用，可设日/月上限；AI 费人民币、X 费美元，月上限按汇率折算比较
+- **关键词治理**：`/miss <推文>` 漏推分析、候选关键词 `/kw list|ok|no|report`
+- **自检**：`--check-config`（不联网）、`--selftest`（真调用）、`--once --no-send`（真抓取/判读，不发 TG）
+
+> 模板自带 12 条我们使用过的示例查询。它们只是起点，**上线前建议先只开启 1–2 条**，确认费用、关键词质量和你的 API 套餐匹配。
+
+## 快速开始
+
+### 1. 准备
+
+- Linux 服务器（systemd 一键安装；其他系统可以手动 `python3 xscan.py --run`）
+- Python **3.10+**、`curl`
+- 不需要安装任何第三方 Python 包
+
+```bash
+python3 --version
+curl --version | head -n 1
+```
+
+把本目录放到服务器（或 `git clone` 你的仓库）：
+
+```bash
+cd xscan-public
+cp config.example.json config.json
+chmod 600 config.json
+```
+
+### 2. 填配置
+
+编辑 `config.json`，必填的是：
+
+| 配置 | 说明 |
+|---|---|
+| `provider` | Twitter API 提供方：`tweetapi`（默认）、`twexapi`、`twitterapi` |
+| `tweetapi_key` / `twexapi_key` / `twitterapi_key` | 对应提供方刚刚的 key，只填当前 provider 使用的那一个 |
+| `deepseek.api_key` | AI API key |
+| `deepseek.api_base` | OpenAI-compatible `chat/completions` URL，默认 `https://api.deepseek.com/chat/completions` |
+| `deepseek.model` | 模型名，默认 `deepseek-flash`，按你账号可用模型改 |
+| `telegram.bot_token` | @BotFather 创建的 bot token |
+| `telegram.chat_id` | 接收推送的 chat id（自己的数字 ID 或群组负数 ID） |
+| `telegram.bot_username` | bot 用户名，不带 @；用于「关注」按钮的 deep link |
+| `queries` | **关键词**搜索数组，见下 |
+
+其他常用项：
+
+- `deepseek.thinking`：DeepSeek 默认 `"disabled"`。如果换的 OpenAI-compatible 端点不接受 `thinking`，设为 `""`。
+- `deepseek.json_mode`：默认 `true`。如果端点不支持 `response_format: {"type":"json_object"}`，设 `false`。
+- `deepseek.price_input_cny_per_million` / `price_output_cny_per_million`：只用于预算显示，按你的模型价格改。
+- `paths`：安装脚本默认使用 `/var/lib/xscan/xscan.db`、`/var/log/xscan`、`/var/lib/xscan`。
+- `digest.times`：6 小时总结的发送时间（默认 `00:00 / 06:00 / 12:00 / 18:00`，北京时间）。
+- `digest.daily_times`：24 小时总结的发送时间（默认 `["08:00"]`）。设成 `[]` 关闭自动 24h。
+- `budget`：月/日上限；`daily_enabled` / `monthly_enabled` 控制是否启用；`cny_per_usd` 是把 AI 的人民币费用折算成 USD 用于预算比较的固定汇率（默认 7.2，不是实时汇率）。
+- `watchlist.interval_sec`：关注账号刷新间隔，默认 900 秒。
+
+#### 关键词示例
+
+```json
+{
+  "queries": [
+    {
+      "id": "Q1",
+      "name": "launch_core",
+      "interval_sec": 300,
+      "enabled": true,
+      "query": "(\"launchpad\" OR \"fair launch\" OR \"now live\") filter:blue_verified -filter:replies -filter:retweets"
+    },
+    {
+      "id": "Q2",
+      "name": "mint_event",
+      "interval_sec": 600,
+      "enabled": false,
+      "query": "(\"mint is live\" OR \"mint opens\" OR \"presale live\") filter:blue_verified -filter:replies -filter:retweets"
+    }
+  ]
+}
+```
+
+- `query` 直接传给提供方的 advanced search，用 X 搜索语法；单条建议不超过 512 字符（`--check-config` 会拦）。
+- `interval_sec` 至少 10 秒。套餐的 rate limit 由服务方收费/限流，模板不会替你买套餐。
+- `enabled: false` 暂停该查询；先少量试跑可降低费用。
+- `id` 必须唯一定位这条查询；模板内置的 12 条（Q1–Q13，无 Q7）可以删、改、替换。
+
+**Twitter API 提供方说明**
+
+模板内置了三个已适配的 provider：
+
+- `tweetapi`（默认）：`api.tweetapi.com`，配置 `tweetapi_key`；`tweetapi_unit_usd` 是每次搜索估算单价，`tweetapi_low_units` 是低余额提醒阈值。
+- `twexapi`：`api.twexapi.io`，配置 `twexapi_key`；默认已带 1 次/10 秒的进程级保护。
+- `twitterapi`：`api.twitterapi.io`，配置 `twitterapi_key`。
+
+**接其他 Twitter API 需要自己改** `tw_search()` / `tw_balance()` / `tw_user_info()` 三个适配函数，不是把 key 填进去就能用任意供应商。AI API 则只要兼容 OpenAI chat/completions 形态即可（`api_base`、`model`、`api_key` 可改）。
+
+#### Telegram 怎么拿
+
+1. 在 Telegram 找 **@BotFather**，`/newbot`，得到 `bot_token` 填进 `telegram.bot_token`。
+2. 给新 bot 发 `/start`；把自己的数字用户 id 填 `chat_id`。也可以把 bot 拉进群组并设为管理员，填群的负数 id。
+3. 把 bot 用户名（不带 @）填进 `bot_username`，关注按钮才会生成正确的 `t.me` 链接。
+4. 模板用 **long polling (`getUpdates`)**，不需要公网 webhook，也不需要开放 80/443 入站。
+
+> 小提醒：Telegram 的 chat id、bot token 都相当于权限凭据，别贴到公开群；第一次配置建议先私聊测试。
+
+### 3. 校验后启动
+
+```bash
+# 不联网：只检查配置结构、占位符和 queries
+XSCAN_CONFIG="$PWD/config.json" python3 xscan.py --check-config
+
+# 会真调 Telegram、Twitter、AI，验证三个连接
+XSCAN_CONFIG="$PWD/config.json" python3 xscan.py --selftest
+
+# 运行一次采集→判读→写 DB，但不发 Telegram（仍会消耗 API 额度）
+XSCAN_CONFIG="$PWD/config.json" python3 xscan.py --once --no-send
+```
+
+看到 `config ... OK` 和 selftest 的 `telegram: OK` / `twitter balance: 200` / `deepseek: 200` 后再上线。
+
+### 4. systemd 常驻（Linux，推荐）
+
+```bash
+sudo bash install.sh
+sudo editor /etc/xscan/config.json   # 如果刚才没有预先填好
+XSCAN_CONFIG=/etc/xscan/config.json python3 /opt/xscan/xscan.py --check-config
+sudo systemctl enable --now xscan
+journalctl -u xscan -f
+```
+
+`install.sh` 会：
+
+- 创建系统用户 `xscan`（无登录 shell），文件默认不归 root 运行
+- 安装代码到 `/opt/xscan/xscan.py`
+- 安装配置模板到 `/etc/xscan/config.json`（已存在不覆盖）
+- 创建并授权 `/var/lib/xscan`、`/var/log/xscan`
+- 安装 `systemd/xscan.service` 并 `daemon-reload`
+- 配置没填好时不会强行启动，会提示你先填
+
+如果你已经在仓库根目录填好了 `config.json`，它会直接复制到 `/etc/xscan/config.json`；不会覆盖已经存在的 `/etc/xscan/config.json`。
+
+没有 systemd 时，可以直接：
+
+```bash
+XSCAN_CONFIG="$PWD/config.json" python3 xscan.py --run
+```
+
+## 常用 Telegram 命令
+
+| 命令 | 做什么 |
+|---|---|
+| `/status` `/budget` | 采集状态 / 今日与本月花费 |
+| `/pause` `/resume` | 暂停 / 恢复正常采集 |
+| `/digest` | 立刻发一份 6h 总结（测试） |
+| `/digest24` 或 `/digest 24` | 立刻发一份 **24h 总结**；默认每天 08:00 也会自动发 |
+| `/since [4]` | 自上次总结以来的项目排名；加 `4` 只看信息星 4+ |
+| `/last` | 跳转到上次总结 |
+| `/watch @handle [官网]` | 加关注账号；`/list`、`/unwatch`、`/note`、`/editwatch` |
+| `/watchsum [小时]` | 关注账号最近推文的 AI 总结（默认 24h） |
+| `/watchopen [小时]` | 所有关注账号的开放状态总览 |
+| `/today` | 今天（北京时间）明确待开放的项目；原推链接+原文 |
+| `/miss <推文链接或ID>` | 漏推分析、生成候选关键词 |
+| `/kw list` `/kw ok <id>` `/kw no <id>` `/kw report` | 候选关键词治理 |
+| `/help` | 帮助 |
+
+说明：`/watchopen` 的状态是 AI 按规则判断：**公开发射台 / mint / 公售 / TGE 已对公众开放** 才算“已开”；主网上线、投票、产品更新、只有 early access 或白名单不算。判断附原推链接；最终以项目原推为准。没有明确未来时间的不算“待开放”。 `/watchopen` 当前是用命令即时判读，不落库标签。
+
+## 目录结构
+
+```
+xscan-public/
+├── xscan.py                 # 主程序（单文件，stdlib + curl）
+├── config.example.json      # 含占位符的配置模板；无任何真实密钥
+├── install.sh               # Linux/systemd 安装脚本
+├── systemd/xscan.service
+├── docs/AI_IMPORT.md        # 给 AI 助手照着做的导入/配置提示词
+├── tests/test_template.py   # 离线测试（配置检查、源码编译）
+├── .github/workflows/check.yml
+├── LICENSE                  # MIT
+├── CHANGELOG.md
+└── .gitignore
+```
+
+## 数据与安全
+
+- **不要提交 `config.json`**：`.gitignore` 已忽略；示例配置只有 `PASTE_...` 占位符。
+- 服务器上建议 `chmod 600 config.json`（`install.sh` 用 `root:xscan` / `0640`）。
+- 日志、SQLite DB 在 `paths` 指定目录；DB 首次启动自动建表，无需手动导入。
+- 这是研究辅助工具；AI 判读和项目时间可能错，任何资金行动前看原推并自行核对。
+- 关键词搜索依赖提供方；搜索 API 可能漏推，没有任何工具能保证 100% 覆盖。模板的原推链接和 `/miss` 就是为核查准备的。
+- 模板不包含原运营实例的 API key、bot token、chat id、私有关注名单或数据库。
+
+## 本地/离线测试
+
+```bash
+python3 -m py_compile xscan.py
+python3 tests/test_template.py
+```
+
+测试不会访问网络、不会调用任何 API；会验证示例配置占位符、填好后 `--check-config` 通过、源码可编译。
+
+## 故障排查
+
+| 现象 | 检查 |
+|---|---|
+| `CONFIG ERROR: missing ...` | 还有 `PASTE_...` 没填，或路径/queries 缺字段 |
+| `telegram: FAIL` | token 是否有空格、bot 是否已被你 `/start` 过、chat_id 是否为数字/负数群 ID |
+| `twitter balance: 403/429/503` | key 无效、套餐/余额不足或提供方限流；检查 provider 与 key 是否对应 |
+| `deepseek: ...` | `api_base` 是否包含完整 `/chat/completions`；模型名；不支持 `thinking` 时设为空；不支持 JSON mode 时 `json_mode:false` |
+| 长时间没新推文 | `queries` 是否启用/语法是否兼容；`interval_sec` 是否太长；提供方返回码看 journalctl |
+| 总结没发 | `digest.times` / `digest.daily_times` 是北京时间；只在对应小时内前 5 分钟触发；可直接 `/digest` / `/digest24` 测试 |
+| 费用估错 | AI 价格在 `deepseek.price_*` 修改；X API 按提供方实际账单；预算数值只是估算 |
+
+## 给 AI 助手的导入方式
+
+把整个目录发给你的 AI 编码助手（或给出你的 Git 仓库链接），并让它读：
+
+→ **[docs/AI_IMPORT.md](docs/AI_IMPORT.md)**
+
+里面是一段可直接复制的安装/配置提示词，要求 AI 先读 README、缺哪些信息一次性来问你、绝不打印或提交密钥，然后跑离线检查、连接自检、安装服务，并报告结果。
+
+## License
+
+MIT。详见 [LICENSE](LICENSE)。
