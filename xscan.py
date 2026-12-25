@@ -2259,7 +2259,7 @@ def watch_open_summary(con, hours=72, no_send=False, today_only=False):
                     lines.append('   🎯 ' + _esc(it['event']))
                 if it['time_text']:
                     lines.append('   📝 原文时间：' + _esc(it['time_text']))
-                lines.append('   🔗 <a href="%s">原推文</a>' % html_lib.escape(it['source_url'], quote=True))
+                lines.append('   🔗 ' + _esc(it['source_url']))
                 lines.append('   💬 原文：' + _esc(str(it['summary']).replace('\n', ' ')[:240]))
         else:
             for it in arr:
@@ -2267,7 +2267,7 @@ def watch_open_summary(con, hours=72, no_send=False, today_only=False):
                 if it['detail']:
                     lines.append('   ' + _esc(it['detail']))
                 if it['source_url']:
-                    lines.append('   🔗 <a href="%s">来源推文</a>' % html_lib.escape(it['source_url'], quote=True))
+                    lines.append('   🔗 ' + _esc(it['source_url']))
             if arr is tba and not any(r['source_url'] for r in arr):
                 pass
     text = '\n'.join(lines)
