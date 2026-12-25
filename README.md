@@ -175,10 +175,19 @@ XSCAN_CONFIG="$PWD/config.json" python3 xscan.py --run
 | `/watchopen [小时]` | 所有关注账号的开放状态总览 |
 | `/today` | 今天（北京时间）明确待开放的项目；原推链接+原文 |
 | `/miss <推文链接或ID>` | 漏推分析、生成候选关键词 |
-| `/kw list` `/kw ok <id>` `/kw no <id>` `/kw report` | 候选关键词治理 |
+| `/kw list` / `/kw view` | 查看启用中的采集查询、动态关键词、优先关键词、候选词统计 |
+| `/kw add <词>` | **直接添加普通关键词并启用**，写入 Q7 动态查询 |
+| `/kw candidates` | 查看漏推分析生成的关键词候选 |
+| `/kw ok <id>` `/kw no <id>` `/kw report` | 启用/拒绝候选词；关键词命中报告 + AI 建议 |
+| `/focus add <词>` `/focus del <词>` `/focus list` | **添加/删除/查看优先关键词**（例如 `ink`） |
 | `/help` | 帮助 |
 
 说明：`/watchopen` 的状态是 AI 按规则判断：**公开发射台 / mint / 公售 / TGE 已对公众开放** 才算“已开”；主网上线、投票、产品更新、只有 early access 或白名单不算。判断附原推链接；最终以项目原推为准。没有明确未来时间的不算“待开放”。 `/watchopen` 当前是用命令即时判读，不落库标签。
+
+关键词分两种：
+
+- **普通关键词** `/kw add ink`：会被加入 Q7 动态查询，真的参与 X 搜索和采集。
+- **优先关键词** `/focus add ink`：不改变搜索；推送/总结命中时加 `🔴 INK 重点` 标记，用来突出你最在意的主题。
 
 ## 目录结构
 

@@ -169,10 +169,14 @@ HELP_TEXT = (
     '/blocked                屏蔽列表\n'
     '\n🔍 漏推 / 关键词\n'
     '/miss <推文链接/ID>     漏推分析，生成候选词\n'
-    '/kw list                候选词列表\n'
+    '/kw list|view           查看当前查询、动态关键词、优先关键词\n'
+    '/kw add <关键词>        直接添加并启用动态关键词（Q7）\n'
+    '/kw candidates          候选词列表\n'
     '/kw ok <id>             启用候选词\n'
     '/kw no <id>             拒绝候选词\n'
-    '/kw report              关键词统计 + AI 建议'
+    '/kw report              关键词统计 + AI 建议\n'
+    '/focus add|del <词>     添加/删除优先关键词（例如 ink）\n'
+    '/focus list             查看优先关键词'
 )
 
 TG_COMMANDS = [
@@ -196,7 +200,8 @@ TG_COMMANDS = [
     {'command': 'digest', 'description': '立刻发一份 6h 总结'},
     {'command': 'digest24', 'description': '立刻发一份 24h 总结'},
     {'command': 'miss', 'description': '漏推分析'},
-    {'command': 'kw', 'description': '关键词候选管理'},
+    {'command': 'kw', 'description': '查看/添加关键词'},
+    {'command': 'focus', 'description': '优先关键词添加与删除'},
     {'command': 'pause', 'description': '暂停采集'},
     {'command': 'resume', 'description': '恢复采集'},
     {'command': 'help', 'description': '命令帮助'},
@@ -249,6 +254,10 @@ def fmt_time(s):
 
 
 def connect():
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(DB)), exist_ok=True)
+    except Exception:
+        pass
     con = sqlite3.connect(DB, timeout=30)
     con.row_factory = sqlite3.Row
     con.execute('PRAGMA journal_mode=WAL')
@@ -758,6 +767,68 @@ def focus_banner(keywords):
 def focus_marker(keywords):
     label = ' / '.join(dict.fromkeys(str(k).upper() for k in keywords))
     return '🔴 <b>%s 重点</b>' % _esc(label)
+
+
+def _focus_word_list(cfg=None):
+    raw = (cfg if cfg is not None else CFG).get('focus_keywords') or []
+    if isinstance(raw, str):
+        raw = re.split(r'[,\s]+', raw)
+    out = []
+    for k in raw:
+        s = str(k).strip()
+        if s and s.lower() not in [x.lower() for x in out]:
+            out.append(s)
+    return out
+
+
+def save_cfg_file(cfg):
+    tmp = CFG_PATH + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, CFG_PATH)
+    try:
+        os.chmod(CFG_PATH, 0o600)
+    except Exception:
+        pass
+
+
+def add_focus_keyword(word):
+    word = ' '.join(str(word or '').split()).strip()
+    if not word:
+        return '用法：/focus add <关键词>'
+    if len(word) > 40:
+        return '优先关键词太长（最多 40 字符）'
+    try:
+        cfg = load_cfg_file()
+        words = _focus_word_list(cfg)
+        if any(w.lower() == word.lower() for w in words):
+            return '优先关键词已存在：「%s」' % word
+        words.append(word)
+        cfg['focus_keywords'] = words
+        save_cfg_file(cfg)
+        CFG['focus_keywords'] = words
+        return '✅ 已添加优先关键词：「%s」\n当前：%s' % (word, ' / '.join(words))
+    except Exception as e:
+        return '添加优先关键词失败：%s' % str(e)[:120]
+
+
+def remove_focus_keyword(word):
+    word = ' '.join(str(word or '').split()).strip()
+    if not word:
+        return '用法：/focus del <关键词>'
+    try:
+        cfg = load_cfg_file()
+        words = _focus_word_list(cfg)
+        idx = next((i for i, w in enumerate(words) if w.lower() == word.lower()), None)
+        if idx is None:
+            return '未找到优先关键词：「%s」\n当前：%s' % (word, ' / '.join(words) or '（无）')
+        removed = words.pop(idx)
+        cfg['focus_keywords'] = words
+        save_cfg_file(cfg)
+        CFG['focus_keywords'] = words
+        return '🗑 已删除优先关键词：「%s」\n当前：%s' % (removed, ' / '.join(words) or '（无）')
+    except Exception as e:
+        return '删除优先关键词失败：%s' % str(e)[:120]
 
 
 def follow_link(handle, con=None):
@@ -1409,6 +1480,41 @@ def activate_keyword(con, kid):
     con.execute('UPDATE keywords SET enabled=1 WHERE id=?', (kid,))
     con.commit()
     return '已把「%s」加入 Q7 动态查询，下一轮采集生效' % phrase
+
+
+def add_dynamic_keyword(con, phrase):
+    phrase = re.sub(r'\s+', ' ', str(phrase or '')).strip()
+    if not phrase:
+        return '用法：/kw add <关键词或带双引号的短语>'
+    if len(phrase) > 80:
+        return '关键词太长（最多 80 字符）'
+    kid, _new = add_keyword_candidate(con, phrase, 'manual', '手动添加')
+    return activate_keyword(con, kid)
+
+
+def keyword_overview_text(con):
+    cfg = load_cfg_file()
+    qs = cfg.get('queries') or []
+    lines = ['🔑 关键词总览', '']
+    lines.append('🔎 采集查询：%d 启用 / %d 总' % (sum(1 for q in qs if q.get('enabled')), len(qs)))
+    for q in qs:
+        lines.append('%s %s %s · %ss' % (
+            '🟢' if q.get('enabled') else '⚪',
+            q.get('id') or '?', q.get('name') or '', q.get('interval_sec') or '?'))
+        lines.append('   ' + str(q.get('query') or '')[:120])
+    dyn = cfg.get('dynamic_phrases') or []
+    lines.append('')
+    lines.append('🏷 普通关键词（Q7 动态组）：' + (' / '.join(str(x) for x in dyn) if dyn else '（无）'))
+    focus = _focus_word_list(cfg)
+    lines.append('🔴 优先关键词：' + (' / '.join(focus) if focus else '（无）'))
+    counts = {int(r['enabled']): int(r['c']) for r in con.execute(
+        'SELECT enabled, COUNT(*) c FROM keywords GROUP BY enabled').fetchall()}
+    lines.append('候选词：待定 %d / 已启用 %d / 已拒绝 %d' % (
+        counts.get(0, 0), counts.get(1, 0), counts.get(2, 0)))
+    lines.append('')
+    lines.append('普通添加：/kw add <词>　优先添加：/focus add <词>')
+    lines.append('优先删除：/focus del <词>　候选词：/kw candidates')
+    return '\n'.join(lines)
 
 
 def keyword_report(con):
@@ -3417,9 +3523,15 @@ def handle_update(con, u):
                         lines.append('用 /kw ok <id> 启用，/kw no <id> 忽略')
                         bot_reply(chat_id, '\n'.join(lines))
         elif text.startswith('/kw'):
-            rest = text[len('/kw'):].strip().split()
-            sub = rest[0] if rest else 'list'
-            if sub == 'list':
+            body = text[len('/kw'):].strip()
+            rest = body.split()
+            sub = rest[0].lower() if rest else 'list'
+            if sub in ('list', 'view', 'show', 'status'):
+                bot_reply(chat_id, keyword_overview_text(con))
+            elif sub in ('add', '+'):
+                phrase = body[len(rest[0]):].strip() if rest else ''
+                bot_reply(chat_id, add_dynamic_keyword(con, phrase))
+            elif sub in ('candidates', 'cand'):
                 rows = con.execute('SELECT id,query,enabled,source FROM keywords ORDER BY id DESC LIMIT 20').fetchall()
                 if not rows:
                     bot_reply(chat_id, '还没有候选词；用 /miss <推文> 生成')
@@ -3441,7 +3553,22 @@ def handle_update(con, u):
                 keyword_report(con)
                 bot_reply(chat_id, '已发送关键词报告')
             else:
-                bot_reply(chat_id, '用法：/kw list | /kw ok <id> | /kw no <id> | /kw report')
+                bot_reply(chat_id, '用法：/kw list|view | /kw add <词> | /kw candidates | /kw ok <id> | /kw no <id> | /kw report')
+        elif text.startswith('/focus'):
+            body = text[len('/focus'):].strip()
+            parts = body.split(maxsplit=1)
+            sub = parts[0].lower() if parts else 'list'
+            arg = parts[1].strip() if len(parts) > 1 else ''
+            if sub in ('add', '+'):
+                bot_reply(chat_id, add_focus_keyword(arg))
+            elif sub in ('del', 'delete', 'remove', '-'):
+                bot_reply(chat_id, remove_focus_keyword(arg))
+            elif sub in ('list', 'show', '') or not body:
+                words = _focus_word_list(load_cfg_file())
+                bot_reply(chat_id, '🔴 优先关键词：%s\n添加：/focus add <词>　删除：/focus del <词>' % (
+                    ' / '.join(words) if words else '（无）'))
+            else:
+                bot_reply(chat_id, '用法：/focus add <词> | /focus del <词> | /focus list')
         elif text.startswith('/help'):
             try:
                 register_tg_commands()

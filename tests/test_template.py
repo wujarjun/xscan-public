@@ -109,6 +109,23 @@ def main():
         )
         check(probe.returncode == 0 and "ok" in probe.stdout, "optional Telegram user allowlist works")
 
+        kwprobe = subprocess.run(
+            [sys.executable, "-c",
+             "import json, xscan; con=xscan.connect(); xscan.ensure_schema(con); "
+             "xscan.add_dynamic_keyword(con, 'pqc test'); "
+             "cfg=json.load(open(xscan.CFG_PATH, encoding='utf-8')); "
+             "assert 'pqc test' in cfg['dynamic_phrases']; "
+             "assert any(q.get('id')=='Q7' and 'pqc test' in q['query'] for q in cfg['queries']); "
+             "assert '已添加' in xscan.add_focus_keyword('ink'); "
+             "assert xscan.focus_keywords()==['ink']; "
+             "assert '已删除' in xscan.remove_focus_keyword('INK'); "
+             "assert xscan.focus_keywords()==[]; print('ok')"],
+            cwd=str(ROOT), env=env, text=True, capture_output=True, timeout=30,
+        )
+        check(kwprobe.returncode == 0 and "ok" in kwprobe.stdout,
+              "keyword add, focus add/delete, and Q7 query update work: "
+              + (kwprobe.stderr or kwprobe.stdout)[-1000:])
+
     # Files a GitHub repository should contain.
     for f in ("README.md", "LICENSE", "install.sh", "docs/AI_IMPORT.md",
               "systemd/xscan.service", ".gitignore"):
