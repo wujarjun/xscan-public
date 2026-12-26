@@ -36,7 +36,7 @@ X Scan 是一个自部署的 **X/Twitter 公开信息扫描器**：按关键词�
 - `query` 会传给所配置的 Twitter 提供方，语法是 X advanced search。
 - `interval_sec` 是每条查询的目标轮询间隔，最小 10 秒（`--check-config` 会校验）。
 - `enabled: false` 只是暂停该查询，不改关键词。
-- 示例配置带当前线上 12 条查询（11 条启用、Q5 关闭）；想节省额度时可先关掉一些，只留 1–2 条。
+- 示例配置带当前线上 17 条查询（16 条启用、Q5 关闭）；Q14–Q18 覆盖 X Layer 抗量子新闻、抗量子发射台、ML-DSA/SLH-DSA 验证栈、已见项目和 OKX 抗量子身份 SBT。想节省额度时可先关掉一些，只留 1–2 条。
 - 用 `/kw add 词` 添加的是 **Q7 动态关键词组**，会自动写进 `config.json` 的 `dynamic_phrases` 并重建 Q7；默认过滤 `blue_verified`，不含回复/转推。
 - 每条查询按自己的 `interval_sec` 调度；`collector_loop` 每轮读取配置文件，新加/改的关键词无需重启采集循环。
 

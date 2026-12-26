@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3 — 2026-12-26
+
+- Added five X Layer post-quantum topic queries (Q14–Q18): X Layer quantum news, quantum launchpads, ML-DSA/SLH-DSA verification stack, known projects (QORBIT/LambFun/Goantum/QFoundry/PQCX/PQ20/QINX/vectdotfun), and OKX anti-quantum identity SBT.
+- Example configs now contain 17 queries (16 enabled; Q5 disabled).
+
 ## 0.2.2 — 2026-12-26
 
 - Removed website-change monitoring and its Telegram notifications entirely. `/watch` only tracks X posts.

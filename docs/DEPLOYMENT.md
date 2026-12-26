@@ -26,7 +26,7 @@ cd xscan-public
 cp config.example.json config.json
 chmod 600 config.json
 #    编辑 config.json：填 twitter key、deepseek key、telegram token/chat_id/bot_username
-#    12 条当前查询都在（示例 11 条启用、Q5 关闭）；想先省额度可只留 1–2 条 enabled=true
+#    17 条当前查询都在（示例 16 条启用、Q5 关闭）；想先省额度可只留 1–2 条 enabled=true
 
 # 3) 离线/接口校验（会消耗少量 API 额度）
 python3 xscan.py --check-config                # 用 XSCAN_CONFIG 可指定别的路径
@@ -115,7 +115,7 @@ notepad config.json
 - `deepseek.api_key`、`deepseek.model`（默认 `deepseek-flash`）
 - `telegram.bot_token`、`telegram.chat_id`、顶层 `bot_username`
 - 可选：顶层 `allowed_user_ids`（bot 在群里时建议填自己的 Telegram 数字 ID）
-- 关键词 `queries`（12 条当前查询；示例 11 条启用、Q5 关闭；可按需关闭更多）
+- 关键词 `queries`（17 条当前查询；示例 16 条启用、Q5 关闭；其中 Q14–Q18 是 X Layer 抗量子专题；可按需关闭更多）
 
 ### 2.2 自检和前台运行
 

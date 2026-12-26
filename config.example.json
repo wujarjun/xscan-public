@@ -133,6 +133,51 @@
       "probe": true,
       "initial_lookback_sec": 86400,
       "query": "(from:inkonchain OR from:inkfndhq) -filter:replies -filter:retweets"
+    },
+    {
+      "id": "Q14",
+      "name": "xl_quantum",
+      "interval_sec": 600,
+      "enabled": true,
+      "probe": true,
+      "query": "(XLayer OR \"X Layer\") (\"抗量子\" OR \"后量子\" OR PQC OR \"post-quantum\" OR \"quantum-resistant\" OR \"quantum proof\") -filter:replies -filter:retweets",
+      "initial_lookback_sec": 259200
+    },
+    {
+      "id": "Q15",
+      "name": "xl_quantum_launchpad",
+      "interval_sec": 900,
+      "enabled": true,
+      "probe": true,
+      "query": "(\"抗量子发射台\" OR \"抗量子启动台\" OR \"post-quantum launchpad\" OR \"quantum launchpad\" OR \"quantum-resistant launchpad\") (XLayer OR \"X Layer\" OR \"OKX Wallet\" OR XLayerOfficial) -filter:replies -filter:retweets",
+      "initial_lookback_sec": 259200
+    },
+    {
+      "id": "Q16",
+      "name": "xl_quantum_stack",
+      "interval_sec": 900,
+      "enabled": true,
+      "probe": true,
+      "query": "(\"ML-DSA-65\" OR \"ML-DSA-44\" OR \"SLH-DSA\" OR \"ML-DSA\") (XLayer OR \"X Layer\" OR XLayerOfficial OR \"OKX Wallet\") -filter:replies -filter:retweets",
+      "initial_lookback_sec": 259200
+    },
+    {
+      "id": "Q17",
+      "name": "xl_quantum_projects",
+      "interval_sec": 900,
+      "enabled": true,
+      "probe": true,
+      "query": "(QORBIT OR LambFun OR Goantum OR QFoundry OR PQCX OR PQ20 OR QINX OR vectdotfun) (XLayer OR \"X Layer\" OR quantum OR 抗量子 OR 后量子) -filter:replies -filter:retweets",
+      "initial_lookback_sec": 259200
+    },
+    {
+      "id": "Q18",
+      "name": "xl_quantum_sbt",
+      "interval_sec": 900,
+      "enabled": true,
+      "probe": true,
+      "query": "(\"抗量子身份\" OR \"抗量子 SBT\" OR \"quantum identity SBT\" OR \"post-quantum SBT\" OR \"一键升级抗量子\") -filter:replies -filter:retweets",
+      "initial_lookback_sec": 259200
     }
   ],
   "push": {

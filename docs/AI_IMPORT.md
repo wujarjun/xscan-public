@@ -20,7 +20,7 @@
    - AI API key、模型、api_base；用 DeepSeek 就用默认 api_base
    - Telegram bot token、chat_id、bot_username
    - 如果在群里用，还问我的 Telegram 数字用户 id，填进顶层 allowed_user_ids（为空时该 chat 的所有成员都能发命令）
-   - 我主要想扫的关键词/主题（示例保留当前线上 12 条查询：11 启用、Q5 关闭；按我的主题增删，想省额度可先少开几条）
+   - 我主要想扫的关键词/主题（示例保留当前线上 17 条查询：16 启用、Q5 关闭，含 Q14–Q18 X Layer 抗量子专题；按我的主题增删，想省额度可先少开几条）
 4. 只用安全的文件编辑方式把值写入 config.json；不要把 key 写进源码、日志、Git commit、命令行历史或回复中。不要把你的命令输出中包含密钥的整段粘出来。
 5. 运行离线检查：Linux 用 XSCAN_CONFIG=<config路径> python3 xscan.py --check-config；Windows 用 python xscan.py --check-config（默认读脚本同目录 config.json，也可设 $env:XSCAN_CONFIG）。
    必须通过；如果失败，修到通过再继续。
