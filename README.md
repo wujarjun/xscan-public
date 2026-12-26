@@ -199,7 +199,7 @@ Windows 用的配置模板是 **`config.windows.example.json`**（路径为相�
 | `/digest24` 或 `/digest 24` | 立刻发一份 **24h 总结**；默认每天 08:00 也会自动发 |
 | `/since [4]` | 自上次总结以来的项目排名；加 `4` 只看信息星 4+ |
 | `/last` | 跳转到上次总结 |
-| `/watch @handle [官网]` | 加关注账号；`/list`、`/unwatch`、`/note`、`/editwatch` |
+| `/watch @handle` | 加关注账号；`/list`、`/unwatch`、`/note`、`/editwatch` |
 | `/watchsum [小时]` | 关注账号最近推文的 AI 总结（默认 24h） |
 | `/watchopen [小时]` | 所有关注账号的开放状态总览 |
 | `/today` | 今天（北京时间）明确待开放的项目；原推链接+原文 |

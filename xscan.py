@@ -157,7 +157,7 @@ HELP_TEXT = (
     '/last                   跳转到上次总结（引用条）\n'
     '\n👀 关注列表\n'
     '/menu                   关注列表管理（按钮添加/删除）\n'
-    '/watch @handle [官网]   添加关注\n'
+    '/watch @handle           添加关注\n'
     '/watch 0xCA             按合约添加\n'
     '/list [all|paused]      查看关注（默认 active）\n'
     '/unwatch <handle|CA|id> 暂停关注\n'
@@ -1996,24 +1996,7 @@ def watch_once(push_events=True):
             con.execute('UPDATE watchlist SET last_tweet_id=? WHERE id=?', (max_id, w['id']))
             w['last_tweet_id'] = max_id
             con.commit()
-    # 官网
-    for w in due:
-        if not w['website']:
-            continue
-        try:
-            p = subprocess.run(['curl', '-sL', '--max-time', '30', w['website']], capture_output=True, text=True)
-            body = p.stdout or ''
-            if len(body.strip()) < 50:
-                continue
-            h = site_fingerprint(body)
-            old = w['website_hash']
-            if old and old != h:
-                con.execute('INSERT INTO watch_events(watch_id,kind,detected_at,summary,url,pushed) VALUES(?,?,?,?,?,0)',
-                            (w['id'], 'site_change', now_iso(), '页面内容变化（新长度 %d 字节）' % len(body), w['website']))
-            con.execute('UPDATE watchlist SET website_hash=? WHERE id=?', (h, w['id']))
-            con.commit()
-        except Exception:
-            log('watch site fail: ' + traceback.format_exc()[:300])
+    # 官网变更监测已移除（2026-12-26）：只关注 X 推文，不抓取官网、不发 site_change 通知。
     if not push_events:
         con.close()
         beat('watch', rows=len(rows), pushed=0)
@@ -3632,7 +3615,7 @@ def handle_update(con, u):
             tg_call('answerCallbackQuery', {'callback_query_id': cq['id'], 'text': '请发送账号或 CA'})
             resp = tg_call('sendMessage', {
                 'chat_id': chat_id,
-                'text': '请发送 @handle 或 0xCA（可加官网：@handle https://...）\n/cancel 取消',
+                'text': '请发送 @handle 或 0xCA\n/cancel 取消',
                 'reply_markup': {'inline_keyboard': [[{'text': '❌ 取消', 'callback_data': 'wa:cancel'}]]},
             })
             mid = (resp.get('result') or {}).get('message_id')

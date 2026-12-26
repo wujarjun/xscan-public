@@ -1,6 +1,16 @@
 # Changelog
 
-## 0.2.0 — 2026-12-27
+## 0.2.2 — 2026-12-26
+
+- Removed website-change monitoring and its Telegram notifications entirely. `/watch` only tracks X posts.
+- Existing watchlist data and website fields are left harmless; no site fetch or `site_change` event is created.
+
+## 0.2.1 — 2026-12-26
+
+- Scoring precision: KOL/third-party recaps, explanations, summaries, rumor clarifications and old-news reposts are not tagged `new_mechanism` or `official`, and normally receive priority 3–4 unless they add genuinely new timing, entry, rules or actions.
+- `official` is reserved for tweets authored by the project's official account.
+
+## 0.2.0 — 2026-12-26
 
 - Finished-product documentation: `docs/FEATURES.md`, `docs/ARCHITECTURE.md`, `docs/DEPLOYMENT.md`.
 - Added Windows 10/11 support:
