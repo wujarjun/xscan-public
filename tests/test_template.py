@@ -12,6 +12,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "xscan.py"
 EXAMPLE = ROOT / "config.example.json"
+WIN_EXAMPLE = ROOT / "config.windows.example.json"
 
 
 def check(cond, msg):
@@ -40,13 +41,23 @@ def main():
     check(cfg["telegram"]["bot_token"].startswith("PASTE_"), "example bot token is a placeholder")
     check(cfg["telegram"]["chat_id"].startswith("PASTE_"), "example chat id is a placeholder")
     check(cfg["queries"] and len(cfg["queries"]) == 12, "example has 12 starter queries")
-    check(sum(1 for q in cfg["queries"] if q.get("enabled")) == 2,
-          "example enables only two starter queries")
+    check(sum(1 for q in cfg["queries"] if q.get("enabled")) == 11
+          and next(q for q in cfg["queries"] if q["id"] == "Q5")["enabled"] is False,
+          "example keeps current queries (11 enabled, Q5 off)")
     ids = [q["id"] for q in cfg["queries"]]
     check(len(ids) == len(set(ids)), "query ids are unique")
     check(all(len(q["query"]) <= 512 for q in cfg["queries"]), "all example queries <= 512 chars")
     check(all(int(q["interval_sec"]) >= 10 for q in cfg["queries"]), "intervals >= 10s")
     check(cfg["digest"].get("daily_times") == ["08:00"], "24h digest defaults to 08:00 Beijing")
+    check(cfg.get("focus_keywords") == [] and cfg.get("dynamic_phrases") == [],
+          "example has no personal focus/dynamic keywords")
+
+    win = json.loads(WIN_EXAMPLE.read_text(encoding="utf-8"))
+    check(win["queries"] == cfg["queries"], "Windows example has the same current queries")
+    check(win["paths"] == {"db": "data/xscan.db", "log": "logs", "heartbeat": "data"},
+          "Windows example uses relative paths")
+    check(win["focus_keywords"] == [] and win["dynamic_phrases"] == [],
+          "Windows example has no personal keywords")
 
     with tempfile.TemporaryDirectory(prefix="xscan-test-") as td:
         td = Path(td)
@@ -127,9 +138,16 @@ def main():
               + (kwprobe.stderr or kwprobe.stdout)[-1000:])
 
     # Files a GitHub repository should contain.
-    for f in ("README.md", "LICENSE", "install.sh", "docs/AI_IMPORT.md",
+    for f in ("README.md", "LICENSE", "install.sh", "install-windows.ps1",
+              "run-windows.cmd", "config.windows.example.json", "docs/AI_IMPORT.md",
+              "docs/FEATURES.md", "docs/ARCHITECTURE.md", "docs/DEPLOYMENT.md",
               "systemd/xscan.service", ".gitignore"):
         check((ROOT / f).is_file(), "present: " + f)
+    check(not (ROOT / "config.json").exists(), "no filled config.json is shipped")
+    for name in ("install-windows.ps1", "run-windows.cmd"):
+        data = (ROOT / name).read_bytes()
+        check(all(b < 128 for b in data) and b"\r\n" in data,
+              name + " is ASCII with CRLF")
     print("ALL TEMPLATE CHECKS PASSED")
 
 

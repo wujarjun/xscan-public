@@ -54,7 +54,7 @@
       "id": "Q3",
       "name": "milestone",
       "interval_sec": 600,
-      "enabled": false,
+      "enabled": true,
       "probe": false,
       "query": "(\"mainnet launch\" OR \"mainnet is live\" OR \"testnet is live\" OR \"testnet live\" OR \"beta is live\" OR \"v2 launch\" OR \"v2 is live\" OR \"now deployed\" OR \"deployed on mainnet\" OR \"migrating to\" OR \"upgrade is live\" OR \"mainnet starts\" OR \"mainnet genesis\" OR \"mainnet countdown\" OR \"until mainnet\") filter:blue_verified -filter:replies -filter:retweets"
     },
@@ -62,7 +62,7 @@
       "id": "Q4",
       "name": "platform_official",
       "interval_sec": 900,
-      "enabled": false,
+      "enabled": true,
       "probe": true,
       "query": "(from:Pumpfun OR from:flapdotsh OR from:Orbofi OR from:virtuals_io) filter:blue_verified -filter:replies -filter:retweets"
     },
@@ -78,7 +78,7 @@
       "id": "Q6",
       "name": "deploy_lp",
       "interval_sec": 1800,
-      "enabled": false,
+      "enabled": true,
       "probe": true,
       "query": "(\"just deployed\" OR \"contract deployed\" OR \"LP added\" OR \"liquidity added\" OR \"LP locked\" OR \"genesis launch\" OR \"public beta\" OR \"devnet live\") filter:blue_verified -filter:replies -filter:retweets"
     },
@@ -86,7 +86,7 @@
       "id": "Q8",
       "name": "launchpad_btc",
       "interval_sec": 900,
-      "enabled": false,
+      "enabled": true,
       "probe": true,
       "query": "(\"memecoin launchpad\" OR \"token launchpad\" OR \"launchpad on\" OR \"launchpad is live\" OR \"launchpad mainnet\" OR \"live on bitcoin\" OR \"bitcoin mainnet\" OR \"on RGB\") filter:blue_verified -filter:replies -filter:retweets"
     },
@@ -94,7 +94,7 @@
       "id": "Q9",
       "name": "free_mint_ai",
       "interval_sec": 900,
-      "enabled": false,
+      "enabled": true,
       "probe": true,
       "query": "(\"free mint\" (\"on-chain\" OR \"onchain\" OR \"neural\" OR \"AI\" OR \"Robinhood Chain\") OR \"ChatEVM\" OR \"AI inscriptions\" OR \"AI inscription\" OR \"AI-powered inscriptions\" OR \"AI-powered inscription\" OR \"AI mint\" OR \"AI minting\" OR \"AI-only mint\" OR \"Mint is AI-only\" OR \"mint with AI\") min_faves:1 -filter:replies -filter:retweets"
     },
@@ -102,7 +102,7 @@
       "id": "Q10",
       "name": "flap_premint",
       "interval_sec": 900,
-      "enabled": false,
+      "enabled": true,
       "probe": true,
       "initial_lookback_sec": 86400,
       "query": "(\"opens mint\" OR \"mint soon\" OR \"opens for mint\" OR \"mint opens\") (flap OR flapdotsh) min_faves:1 -filter:replies -filter:retweets"
@@ -111,7 +111,7 @@
       "id": "Q11",
       "name": "mining_launch",
       "interval_sec": 900,
-      "enabled": false,
+      "enabled": true,
       "probe": true,
       "initial_lookback_sec": 3600,
       "query": "(\"mining starts\" OR \"mining is live\" OR \"mining goes live\" OR \"mining mainnet\" OR \"mining genesis\" OR \"mining launch\" OR \"mining begins\" OR \"miner CLI\" OR \"mining CLI\" OR \"PoW mainnet\" OR \"proof-of-work mainnet\" OR \"quantum-resistant mining\" OR \"quantum resistant mining\") filter:blue_verified -filter:replies -filter:retweets -bitcoin -btc -giveaway -referral"
@@ -120,7 +120,7 @@
       "id": "Q12",
       "name": "ink_ecosystem",
       "interval_sec": 900,
-      "enabled": false,
+      "enabled": true,
       "probe": true,
       "initial_lookback_sec": 86400,
       "query": "(\"launching on Ink\" OR \"built on Ink\" OR \"building on Ink\" OR \"on Ink\" OR \"Ink ecosystem\" OR \"Ink Chain\" OR \"Ink L2\") (\"launchpad\" OR \"launch\" OR \"mint\" OR \"TGE\" OR \"new project\" OR \"token\" OR \"NFT\") filter:blue_verified -filter:replies -filter:retweets"
@@ -129,7 +129,7 @@
       "id": "Q13",
       "name": "ink_official",
       "interval_sec": 900,
-      "enabled": false,
+      "enabled": true,
       "probe": true,
       "initial_lookback_sec": 86400,
       "query": "(from:inkonchain OR from:inkfndhq) -filter:replies -filter:retweets"

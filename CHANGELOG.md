@@ -1,10 +1,39 @@
 # Changelog
 
+## 0.2.0 — 2026-12-27
+
+- Finished-product documentation: `docs/FEATURES.md`, `docs/ARCHITECTURE.md`, `docs/DEPLOYMENT.md`.
+- Added Windows 10/11 support:
+  - `config.windows.example.json` with relative `data/` and `logs/` paths
+  - `run-windows.cmd` for foreground use
+  - `install-windows.ps1` to validate config and register an AtLogOn `XScan` scheduled task using `pythonw.exe`
+  - Windows default config path: `config.json` next to `xscan.py`
+- Included all 12 current production keyword queries (11 enabled, Q5 disabled) in both example configs. No personal watchlist, focus keywords, dynamic keywords, DB or logs are shipped.
+- Updated `docs/AI_IMPORT.md` for Linux and Windows, and documented proxy needs for Telegram on Windows.
+- Tests now also cover Windows files, current query parity, and no personal keywords.
+
+## 0.1.3 — 2026-12-26
+
+- Added `/kw view` / `/kw list` overview, `/kw add <word>` (adds to Q7 dynamic query), `/kw candidates`.
+- Added `/focus add|del|list` for priority/focus keywords.
+
+## 0.1.2 — 2026-12-25
+
+- Corrected README field paths and selftest description.
+- Fixed default install so `/kw ok` / `/kw add` / `/focus` can rewrite `/etc/xscan/config.json`.
+- Restricted bot updates to the configured Telegram chat; optional `allowed_user_ids`.
+- Replaced hard-coded `/tmp` paths with `tempfile.gettempdir()`; SQLite parent directory auto-created.
+- Documented that budget checks are not a global hard cap and that key-bearing curl arguments appear briefly in process args.
+
+## 0.1.1 — 2026-12-25
+
+- `/watchopen` and `/today` show raw tweet URLs instead of blue "原推文"/"来源推文" anchor text.
+
 ## 0.1.0 — 2026-12-25
 
 - First public template extracted from the running X Scan instance.
 - Keyword queries → AI judge → Telegram push → watchlist → 6h/24h digests.
 - `queries`, Twitter provider, OpenAI-compatible AI endpoint and Telegram settings are configured in `config.example.json` / `config.json`.
-- Commands: `/since`, `/last`, `/digest`, `/digest24`, `/watch`, `/watchsum`, `/watchopen`, `/today`, `/miss`, `/kw`, `/status`, `/budget`, `/pause`, `/resume`, `/help`.
+- Commands: `/since`, `/last`, `/digest`, `/digest24`, `/watch`, `/watchsum`, `/watchopen`, `/today`, `/miss`, `/kw`, `/focus`, `/status`, `/budget`, `/pause`, `/resume`, `/help`.
 - Added offline `--check-config`, `--selftest`, systemd unit and `install.sh`.
 - Sanitized: no real API keys, bot tokens, chat ids, watchlist or database are included.

@@ -1,4 +1,4 @@
-# X Scan — 关键词扫 X · AI 判读 · Telegram 推送模板
+# X Scan — 关键词扫 X · AI 判读 · Telegram 推送
 
 一套可以直接部署的 **X/Twitter 机会扫描器**：
 
@@ -7,6 +7,13 @@
 ```
 
 它是一个**只读研究工具**：不连接钱包、不自动交易，不要求交易所或私钥。所有密钥只放在本地 `config.json`，仓库里只有占位符。
+
+## 文档地图
+
+- **[功能说明](docs/FEATURES.md)** — 全部模块、评分字段、Telegram 命令、关键词/优先词、预算与限制
+- **[整体架构](docs/ARCHITECTURE.md)** — 数据流、线程、SQLite 表、目录、扩展点
+- **[部署与运维](docs/DEPLOYMENT.md)** — Linux systemd 和 Windows 的完整安装、升级、备份、卸载、排障
+- **[AI 导入提示词](docs/AI_IMPORT.md)** — 可直接复制给其他 AI 的配置/部署提示词
 
 ## 功能
 
@@ -19,13 +26,13 @@
 - **关键词治理**：`/miss <推文>` 漏推分析、候选关键词 `/kw list|ok|no|report`
 - **自检**：`--check-config`（不联网）、`--selftest`（真调用）、`--once --no-send`（真抓取/判读，不发 TG）
 
-> 模板自带 12 条我们使用过的示例查询；**示例配置默认只开 Q1/Q2 两条**，其余先设为关闭。确认费用和关键词质量后再按需打开更多。
+> 模板自带当前线上的 12 条查询（11 条启用、Q5 关闭），内容和启用状态与现用配置一致。若想先省 API 额度，可以先把更多查询设为 `enabled:false`，只留 1–2 条试跑。
 
 ## 快速开始
 
 ### 1. 准备
 
-- Linux / POSIX（systemd 一键安装；其他系统可以手动 `python3 xscan.py --run`，本模板未做跨平台端到端验证）
+- Linux（systemd 一键安装）或 **Windows 10/11**（`run-windows.cmd` / `install-windows.ps1`；见下方和 [部署文档](docs/DEPLOYMENT.md)）
 - Python **3.10+**、`curl`
 - 不需要安装任何第三方 Python 包
 
@@ -160,6 +167,28 @@ journalctl -u xscan -f
 XSCAN_CONFIG="$PWD/config.json" python3 xscan.py --run
 ```
 
+### 5. Windows 10/11 快速开始
+
+Windows 也可以直接跑，模板另带 Windows 配置、前台启动脚本和登录后自动运行安装脚本：
+
+```powershell
+cd xscan-public
+Copy-Item config.windows.example.json config.json
+notepad config.json
+
+python xscan.py --check-config
+python xscan.py --selftest
+python xscan.py --once --no-send
+
+# 前台运行（调试）
+.\run-windows.cmd
+
+# 注册登录后后台运行（pythonw 隐藏窗口，计划任务名 XScan）
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1
+```
+
+Windows 用的配置模板是 **`config.windows.example.json`**（路径为相对工作目录的 `data/xscan.db`、`logs`、`data`）；不要拿 Linux 的 `config.example.json` 直接跑 Windows。Windows 默认读取 `xscan.py` 同目录的 `config.json`，无需设置 `XSCAN_CONFIG`。Telegram 直连不了的网络，先在终端设置 `HTTP_PROXY` / `HTTPS_PROXY`；计划任务的环境变量需要设在用户环境里。详见 [部署与运维](docs/DEPLOYMENT.md#2-windows-1011)。
+
 ## 常用 Telegram 命令
 
 | 命令 | 做什么 |
@@ -194,10 +223,17 @@ XSCAN_CONFIG="$PWD/config.json" python3 xscan.py --run
 ```
 xscan-public/
 ├── xscan.py                 # 主程序（单文件，stdlib + curl）
-├── config.example.json      # 含占位符的配置模板；无任何真实密钥
+├── config.example.json      # Linux 配置模板（/var 路径）；无任何真实密钥
+├── config.windows.example.json  # Windows 配置模板（相对 data/ logs/）
 ├── install.sh               # Linux/systemd 安装脚本
+├── install-windows.ps1      # Windows 登录自启动计划任务安装脚本
+├── run-windows.cmd          # Windows 前台启动/调试脚本
 ├── systemd/xscan.service
-├── docs/AI_IMPORT.md        # 给 AI 助手照着做的导入/配置提示词
+├── docs/
+│   ├── FEATURES.md          # 功能说明 + 命令表
+│   ├── ARCHITECTURE.md      # 整体架构/数据流/数据表
+│   ├── DEPLOYMENT.md        # Linux/Windows 部署与运维
+│   └── AI_IMPORT.md         # 给 AI 助手照着做的导入/配置提示词
 ├── tests/test_template.py   # 离线测试（配置检查、源码编译）
 ├── .github/workflows/check.yml
 ├── LICENSE                  # MIT

@@ -2,8 +2,9 @@
 # -*- coding: utf-8 -*-
 """X Scan 开源模板：采集 → AI 判读 → TG 推送 → 关注列表 → 定时总结 → 关键词治理。
 
-纯 Python 标准库 + curl。默认读取 /etc/xscan/config.json；本地运行用
-XSCAN_CONFIG=./config.json 指定。所有密钥都在 config.json，源码不含密钥。
+纯 Python 标准库 + curl。Linux 默认读取 /etc/xscan/config.json，Windows 默认读取
+脚本同目录的 config.json；本地运行也可用 XSCAN_CONFIG=./config.json 指定。
+所有密钥都在 config.json，源码不含密钥。
 
 TG 命令：
   /since     自上次总结以来的项目（附上次总结跳转）
@@ -39,7 +40,11 @@ from datetime import datetime, timedelta, timezone
 
 BJ = timezone(timedelta(hours=8))
 UTC = timezone.utc
-CFG_PATH = os.environ.get('XSCAN_CONFIG', '/etc/xscan/config.json')
+if os.name == 'nt':
+    _default_cfg = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.json')
+else:
+    _default_cfg = '/etc/xscan/config.json'
+CFG_PATH = os.environ.get('XSCAN_CONFIG', _default_cfg)
 BEAT_LOCK = threading.Lock()
 STOP = threading.Event()
 TWEX_SEARCH_LOCK = threading.Lock()
