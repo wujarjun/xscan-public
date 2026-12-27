@@ -53,11 +53,11 @@
 1. **采集**：`collector_loop` 读取 `queries`（每条有 `id`、`query`、`interval_sec`、`enabled`），调用 `tw_search`，用 `query_state.last_max_id` 做 since_id 增量，把推文按 ID upsert 到 `tweets`。
 2. **判读**：`judge_pending` 把未判读推文（batch_size 默认 10）交给 `deepseek_json`，解析 JSON 后写入 `judgments`；同项目归类到 `projects`（项目名/账号/CA/chain 等）；算 AI 费用写入 `budget`。
 3. **推送**：`push_pending` 读达到 `push.min_stars` 的判读并发送 Telegram HTML 卡片；`pushes` 记录已推；关注中的账号有 3 星补推。
-4. **总结**：`digest_once(hours=6)` / `digest24_once()` 读取窗口内 `judgments`（按 priority/opportunity/ai_stars/条数/时间排序，取前 20 个项目），附原推链接、预算、待开放区，分片发 TG；保存 `last_summary_*` 供 `/since`、`/last` 跳转。
+4. **总结**：`digest_once(hours=6)` / `digest24_once()` 读取窗口内 `judgments`（按 priority/opportunity/ai_stars/条数/时间排序，取前 20 个项目），附原推链接、预算、待开放区；主榜 / 待开放区 / 费用作为独立气泡发送；保存 `last_summary_*` 供 `/since`、`/last` 跳转。
 5. **关注**：`/watch`/`/menu` 写入 `watchlist`；`watch_once` 用关注账号的推文搜索结果写 `watch_events`；`watch_tweet_summary` 做 `/watchsum` AI 总结；`watch_open_summary` 做 `/watchopen` / `/today` 的即时状态分类。
 6. **Bot 命令**：`bot_loop` 拉 update，`handle_update` 直接调用上述函数；`/kw add`、`/focus add/del` 还会原子改写 `config.json`。
 7. **配置热加载**：`collector_loop` 每轮调用 `load_cfg_file()` 读取 queries；`focus_keywords()` 进程内把 `CFG['focus_keywords']` 更新，`/kw add` 通过 `activate_keyword` 写回 config 并增/改 Q7。
-8. **预算**：`budget_add` 写 `budget` 表（`x_cost_usd` 为 USD，`ai_cost_usd` 历史列名实际为 CNY）；`budget_ok` 在采集/判读入口检查，`check_alerts` 发低余额/预算提醒（有些临时 AI **不受** 阻止，见 FEATURES 限制）。
+8. **预算**：`budget_add` 写 `budget` 表（`x_cost_usd`、`ai_cost_usd` 都是 USD）；`deepseek_json` 自动按 token/USD 单价记账，`budget_ok` 在采集/判读/watch/自动摘要入口检查，`check_alerts` 发低余额/预算提醒（手动的临时 AI **不受** 阻止，见 FEATURES 限制）。
 
 ## 4. SQLite 表（首次启动自动建表）
 
@@ -67,11 +67,11 @@
 | `judgments` | AI 判读结果：分类、星级、机会/优先/确定性、原因、动作、tokens、created_at 等 |
 | `projects` | 项目实体归并（name/handle/domain/ca/chain/stage/first_seen/last_update） |
 | `signals` | 项目信号（预留） |
-| `pushes` | 推送记录（tweet_id、chat/message id、时间、状态） |
+| `pushes` | 推送记录（tweet_id、chat/message id、时间、状态、失败重试 attempts） |
 | `watchlist` | 关注列表（handle、project_name、notes、status 等） |
 | `watch_events` | 关注账号的新推事件（摘要、URL、detected_at） |
 | `keywords` | `/miss` 的候选词与状态（0待定/1启用/2拒绝）、source |
-| `budget` | 每日 X USD / AI CNY / 调用数 / 推文数 |
+| `budget` | 每日 X USD / AI USD / 调用数 / 推文数 |
 | `query_state` | 每条查询的 last_max_id 与最近运行状态 |
 | `settings` | 运行设置（上次总结消息 id、暂停状态、等待菜单状态等） |
 | `blocked_users` | 屏蔽作者 |

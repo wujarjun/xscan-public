@@ -16,7 +16,6 @@ TG 命令：
   /status    采集状态
   /budget    今日预算
   /digest    立刻发一份 6h 总结
-  /digest24  立刻发一份 24h 总结
   /miss      漏推分析，生成关键词候选
   /kw        关键词候选：list / ok / no / report
   /pause /resume
@@ -34,9 +33,15 @@ import tempfile
 import threading
 import time
 import traceback
+import unicodedata
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
+
+try:
+    import requests as _requests
+except Exception:
+    _requests = None
 
 BJ = timezone(timedelta(hours=8))
 UTC = timezone.utc
@@ -51,6 +56,7 @@ TWEX_SEARCH_LOCK = threading.Lock()
 TWEX_SEARCH_LAST = 0.0
 TWEETAPI_SEARCH_LOCK = threading.Lock()
 TWEETAPI_SEARCH_LAST = 0.0
+TG_LOCAL = threading.local()
 
 with open(CFG_PATH, encoding='utf-8') as _f:
     CFG = json.load(_f)
@@ -313,6 +319,9 @@ CREATE INDEX IF NOT EXISTS idx_projects_name ON projects(name);
                       ('priority_stars', 'INTEGER'), ('certainty_stars', 'INTEGER')]:
         if name not in jcols:
             con.execute('ALTER TABLE judgments ADD COLUMN %s %s' % (name, typ))
+    pcols = [r['name'] for r in con.execute('PRAGMA table_info(pushes)')]
+    if 'attempts' not in pcols:
+        con.execute('ALTER TABLE pushes ADD COLUMN attempts INTEGER DEFAULT 0')
     con.commit()
     recompute_project_stars(con)
 
@@ -405,7 +414,7 @@ def _curl_json(url, headers=None, data_file=None, timeout=40, retries=4):
 
 
 def _provider():
-    return str(CFG.get('provider') or 'tweetapi').lower()
+    return str(CFG.get('provider') or 'twitterapi').lower()
 
 
 def _as_int(value, default=0):
@@ -681,8 +690,26 @@ def discover_website(handle):
 
 
 def tg_call(method, params=None, timeout=40):
-    tg_base = str(CFG.get('telegram', {}).get('api_base') or 'https://api.telegram.org').rstrip('/')
-    url = '%s/bot%s/%s' % (tg_base, TG_TOKEN, method)
+    base = str(((CFG.get('telegram') or {}).get('api_base')) or 'https://api.telegram.org').rstrip('/')
+    url = '%s/bot%s/%s' % (base, TG_TOKEN, method)
+    if _requests is not None:
+        try:
+            session = getattr(TG_LOCAL, 'session', None)
+            if session is None:
+                session = _requests.Session()
+                TG_LOCAL.session = session
+            payload = {}
+            for k, v in (params or {}).items():
+                payload[k] = json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v
+            resp = session.post(url, data=payload, timeout=(5, timeout))
+            try:
+                return resp.json()
+            except Exception:
+                return {'ok': False, 'raw': (resp.text or '')[:300], 'http_status': resp.status_code}
+        except Exception as e:
+            # Exception strings can contain the bot URL; never write the token to logs.
+            return {'ok': False, 'error': type(e).__name__}
+    # Fallback for a fresh install without requests.
     cmd = ['curl', '-s', '--max-time', str(timeout), '-X', 'POST', url]
     for k, v in (params or {}).items():
         if isinstance(v, (dict, list)):
@@ -700,16 +727,16 @@ def _esc(value):
 
 
 def x_handle_link(handle):
-    """Render an X handle as an explicit x.com link.
+    """Render an X handle as a visible x.com URL.
 
     A bare Telegram '@name' becomes a t.me link even when it is meant to be
-    an X account.  Always use this helper for project handles in HTML cards.
+    an X account. Show the full URL instead of a blue anchor so the target is
+    visible and consistent everywhere.
     """
     h = str(handle or '').strip().lstrip('@')
     if not h:
         return ''
-    return '<a href="%s">@%s</a>' % (
-        html_lib.escape('https://x.com/' + h, quote=True), _esc(h))
+    return _esc('https://x.com/' + h)
 
 
 def priority_label(value):
@@ -853,6 +880,12 @@ def follow_link(handle, con=None):
     return '<a href="%s">➕ 关注</a>' % html_lib.escape(url, quote=True)
 
 
+def unfollow_link(watch_id):
+    """关注列表用户名右侧的一键取消关注链接。"""
+    url = 'https://t.me/%s?start=unfollow_%s' % (BOT_USERNAME, watch_id)
+    return '<a href="%s">❌ 取消关注</a>' % html_lib.escape(url, quote=True)
+
+
 def site_fingerprint(body):
     """官网内容指纹：过滤 Cloudflare 每次请求都会变的动态值，再折叠空白。"""
     def drop_cf(m):
@@ -902,18 +935,20 @@ def split_text(text, limit=3500):
     return parts or ['']
 
 
-def ai_cost_cny(input_tokens, output_tokens):
-    """AI 费用估算（人民币）。默认是 DeepSeek V3.2 的示例峰值单价；可在 config 改。"""
-    ai = CFG.get('deepseek', {})
+def deepseek_usage_cost(resp):
+    """DeepSeek usage cost in USD (deepseek-flash peak cache-miss rates)."""
+    usage = (resp or {}).get('usage') or {}
     try:
-        pin = float(ai.get('price_input_cny_per_million', 0.30))
-        pout = float(ai.get('price_output_cny_per_million', 1.20))
+        dcfg = CFG.get('deepseek') or {}
+        price_in = float(dcfg.get('price_input_usd_per_million', 0.30))
+        price_out = float(dcfg.get('price_output_usd_per_million', 1.20))
+        return (float(usage.get('prompt_tokens') or 0) * price_in / 1e6 +
+                float(usage.get('completion_tokens') or 0) * price_out / 1e6)
     except Exception:
-        pin, pout = 0.30, 1.20
-    return float(input_tokens or 0) * pin / 1e6 + float(output_tokens or 0) * pout / 1e6
+        return 0.0
 
 
-def deepseek_json(messages, max_tokens=1200, timeout=90):
+def deepseek_json(messages, max_tokens=1200, timeout=90, account=True):
     """OpenAI-compatible chat completions (DeepSeek by default)."""
     ai = CFG['deepseek']
     body = {
@@ -939,6 +974,15 @@ def deepseek_json(messages, max_tokens=1200, timeout=90):
         os.unlink(tmp)
     except Exception:
         pass
+    if account and code == '200' and isinstance(data, dict):
+        cost = deepseek_usage_cost(data)
+        if cost > 0:
+            try:
+                ccon = connect()
+                budget_add(ccon, ai=cost)
+                ccon.close()
+            except Exception:
+                log('deepseek budget error: ' + traceback.format_exc()[:200])
     return code, data
 
 
@@ -959,7 +1003,7 @@ def budget_row(con):
 
 
 def cny_per_usd():
-    """FX used only to compare/report the RMB AI cost against USD budgets."""
+    """Legacy config value kept for backward compatibility; costs are already USD."""
     try:
         return float(CFG.get('budget', {}).get('cny_per_usd', 7.2) or 7.2)
     except Exception:
@@ -971,8 +1015,8 @@ def budget_month_totals(con, month):
         'SELECT COALESCE(SUM(x_cost_usd),0) x, COALESCE(SUM(ai_cost_usd),0) ai '
         'FROM budget WHERE day LIKE ?', (month + '-%',)).fetchone()
     x = float(row['x'] or 0)
-    ai = float(row['ai'] or 0)  # stored in CNY despite legacy column name
-    return x, ai, x + ai / cny_per_usd()
+    ai = float(row['ai'] or 0)  # already USD (deepseek-flash peak USD pricing)
+    return x, ai, x + ai
 
 
 def budget_ok(con):
@@ -980,7 +1024,7 @@ def budget_ok(con):
     if not bool(bg.get('enabled', True)):
         return True
     b = budget_row(con)
-    day_usd = float(b['x_cost_usd']) + float(b['ai_cost_usd']) / cny_per_usd()
+    day_usd = float(b['x_cost_usd']) + float(b['ai_cost_usd'])
     if bool(bg.get('daily_enabled', True)) and day_usd >= float(bg['daily_usd']):
         return False
     if not bool(bg.get('monthly_enabled', True)):
@@ -996,20 +1040,20 @@ def check_alerts(con):
     daily_enabled = budget_enabled and bool(CFG['budget'].get('daily_enabled', True))
     monthly_enabled = budget_enabled and bool(CFG['budget'].get('monthly_enabled', True))
     b = budget_row(con)
-    day_spend = float(b['x_cost_usd']) + float(b['ai_cost_usd']) / cny_per_usd()
+    day_spend = float(b['x_cost_usd']) + float(b['ai_cost_usd'])
     daily = float(CFG['budget']['daily_usd'])
     monthly = float(CFG['budget']['monthly_usd'])
     if daily_enabled and daily > 0 and day_spend >= daily * 0.8:
         key = 'alert:budget:day:' + today_utc()
         if get_setting(con, key, '') != '1':
-            notify('⚠️ 预算提醒：今日已用约 $%.2f / $%.2f（AI已按汇率折算USD）' % (day_spend, daily))
+            notify('⚠️ 预算提醒：今日已用约 $%.2f / $%.2f（USD）' % (day_spend, daily))
             set_setting(con, key, '1')
     month = datetime.now(UTC).strftime('%Y-%m')
     _, _, month_spend = budget_month_totals(con, month)
     if monthly_enabled and monthly > 0 and month_spend >= monthly * 0.8:
         key = 'alert:budget:month:' + month
         if get_setting(con, key, '') != '1':
-            notify('⚠️ 月预算提醒：本月已用约 $%.2f / $%.2f（AI已按汇率折算USD）' % (month_spend, monthly))
+            notify('⚠️ 月预算提醒：本月已用约 $%.2f / $%.2f（USD）' % (month_spend, monthly))
             set_setting(con, key, '1')
     last = float(get_setting(con, 'balance_checked_at', '0') or 0)
     if time.time() - last > 6 * 3600:
@@ -1060,6 +1104,7 @@ def collect_query(q):
     page_counts = []
     pages = 0
     capped = False
+    complete = False
     while pages < 20:
         code, data = tw_search(query, cursor)
         if code != '200' or not data:
@@ -1069,13 +1114,13 @@ def collect_query(q):
         page_counts.append(len(batch))
         pages += 1
         if not data.get('has_next_page'):
+            complete = True
             break
         cursor = data.get('next_cursor') or ''
         if not cursor:
             break
         time.sleep(0.6)
-    else:
-        capped = True
+    capped = bool(not complete and pages >= 20)
 
     seen = {}
     for t in tweets:
@@ -1099,22 +1144,27 @@ def collect_query(q):
         xcost = credits / 100000.0
     budget_add(con, x=xcost, calls=pages, tweets=len(tweets))
     ids = [int(t['id']) for t in tweets if str(t.get('id', '')).isdigit()]
-    if ids:
+    if complete and ids:
         con.execute(
             'INSERT INTO query_state(query_id,last_max_id,last_run_at,last_status) VALUES(?,?,?,?) '
             'ON CONFLICT(query_id) DO UPDATE SET last_max_id=excluded.last_max_id,last_run_at=excluded.last_run_at,last_status=excluded.last_status',
             (q['id'], str(max(ids)), now_iso(), 'ok'))
         con.commit()
     else:
+        # A failed/truncated page must not advance since_id: unseen older pages
+        # would otherwise fall below the new high-water mark forever.
+        status = 'empty' if complete else 'partial'
         con.execute(
             'INSERT INTO query_state(query_id,last_run_at,last_status) VALUES(?,?,?) '
             'ON CONFLICT(query_id) DO UPDATE SET last_run_at=excluded.last_run_at,last_status=excluded.last_status',
-            (q['id'], now_iso(), 'empty'))
+            (q['id'], now_iso(), status))
         con.commit()
     con.close()
-    log('collect %s tweets=%d new=%d pages=%d capped=%s' % (q['id'], len(tweets), new, pages, capped))
-    beat('collect_' + q['id'], tweets=len(tweets), new=new, pages=pages)
-    return {'id': q['id'], 'tweets': len(tweets), 'new': new, 'pages': pages, 'capped': capped}
+    log('collect %s tweets=%d new=%d pages=%d capped=%s complete=%s' % (
+        q['id'], len(tweets), new, pages, capped, complete))
+    beat('collect_' + q['id'], tweets=len(tweets), new=new, pages=pages, complete=complete)
+    return {'id': q['id'], 'tweets': len(tweets), 'new': new, 'pages': pages,
+            'capped': capped, 'complete': complete}
 
 
 # ---------- AI 判读 ----------
@@ -1226,24 +1276,50 @@ def judge_batch(con, rows):
             'metrics': {k: metrics.get(k) for k in ('likeCount', 'retweetCount', 'replyCount', 'viewCount')},
             'text': (r['text'] or '')[:600], 'created_at': r['created_at'],
         })
-    code, resp = deepseek_json([
-        {'role': 'system', 'content': SYS_PROMPT},
-        {'role': 'user', 'content': '推文列表：' + json.dumps(data, ensure_ascii=False)},
-    ], max_tokens=1600)
-    if code != '200' or not resp:
-        log('judge API fail code=%s' % code)
+    parsed = None
+    it = ot = 0
+    cost = 0.0
+    for attempt in range(2):
+        code, resp = deepseek_json([
+            {'role': 'system', 'content': SYS_PROMPT},
+            {'role': 'user', 'content': '推文列表：' + json.dumps(data, ensure_ascii=False)},
+        ], max_tokens=1600, account=False)
+        if code != '200' or not resp:
+            log('judge API fail code=%s attempt=%d' % (code, attempt + 1))
+            if attempt == 0:
+                time.sleep(1)
+                continue
+            break
+        usage = resp.get('usage') or {}
+        it = usage.get('prompt_tokens', 0)
+        ot = usage.get('completion_tokens', 0)
+        cost += it * 0.30 / 1e6 + ot * 1.20 / 1e6  # 峰值价，取上界；重试也计费
+        try:
+            content = resp['choices'][0]['message']['content']
+            parsed = json.loads(content)
+            if not isinstance(parsed, dict):
+                raise ValueError('not a JSON object')
+            break
+        except Exception:
+            log('judge parse fail attempt=%d: %.200s' % (attempt + 1, str(resp)[:200]))
+            if attempt == 0:
+                time.sleep(1)
+    if parsed is None:
+        if cost:
+            budget_add(con, ai=cost)
+        # Stop a permanently malformed response from burning tokens every 10s
+        # and starving the oldest batch. Keep a visible marker for later rejudge.
+        for r in rows:
+            con.execute(
+                'INSERT OR REPLACE INTO judgments(tweet_id,relevant,category,stars,confidence,reason,tags,model,tokens_in,tokens_out,cost_usd,created_at,ai_stars) '
+                'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                (str(r['id']), 0, 'noise', 1, 0.0, 'AI判读失败（JSON格式错误）', '["judge_error"]',
+                 CFG['deepseek']['model'], int(it / max(1, len(rows))), int(ot / max(1, len(rows))),
+                 cost / max(1, len(rows)), now_iso(), 1))
+        con.commit()
+        log('judge gave up after 2 parse failures, rows=%d marked judge_error' % len(rows))
         return 0
-    usage = resp.get('usage') or {}
-    it = usage.get('prompt_tokens', 0)
-    ot = usage.get('completion_tokens', 0)
-    cost = ai_cost_cny(it, ot)  # AI 费用按人民币估算
-    try:
-        content = resp['choices'][0]['message']['content']
-        parsed = json.loads(content)
-        items = parsed.get('items') or []
-    except Exception:
-        log('judge parse fail: %.200s' % str(resp)[:200])
-        return 0
+    items = parsed.get('items') or []
     by_id = {str(x.get('id')): x for x in items}
     done = 0
     for r in rows:
@@ -1410,7 +1486,7 @@ def judge_pending(limit=30):
     rows = con.execute(
         'SELECT t.* FROM tweets t LEFT JOIN judgments j ON j.tweet_id=t.id '
         'WHERE j.tweet_id IS NULL AND lower(t.author) NOT IN (SELECT author FROM blocked_users) '
-        'ORDER BY t.first_seen DESC LIMIT ?', (limit,)).fetchall()
+        'ORDER BY t.first_seen ASC LIMIT ?', (limit,)).fetchall()
     total = 0
     for i in range(0, len(rows), 10):
         total += judge_batch(con, rows[i:i + 10])
@@ -1611,8 +1687,8 @@ def push_text(j, t, seen_count=1, project_handle=None, project_name=None, follow
         lines.append('🔗 <b>推文：</b>%s' % _esc(t['url']))
     ph = project_handle if project_handle is not None else (j['project_handle'] or '')
     if ph:
-        lines.append('🏷 <b>项目：</b>%s %s%s' % (
-            x_handle_link(ph), _esc('https://x.com/' + ph), '  ✅ 已关注' if followed else ''))
+        lines.append('🏷 <b>项目：</b>%s%s' % (
+            x_handle_link(ph), '  ✅ 已关注' if followed else ''))
     if j['ca']:
         lines.append('⛓ <b>链：</b>%s｜<b>CA：</b><code>%s</code>' % (
             _esc(j['chain'] or '?'), _esc(j['ca'])))
@@ -1643,6 +1719,9 @@ def push_pending(limit=5, no_send=False):
         con.close()
         return 0
     min_stars = int(CFG['push']['min_stars'])
+    now_utc = datetime.now(UTC)
+    since24 = (now_utc - timedelta(hours=24)).isoformat()
+    retry_since = (now_utc - timedelta(minutes=30)).isoformat()
     cond = 'j.stars>=?'
     if CFG['push'].get('three_star_if_specific', True):
         cond += (" OR (j.stars=3 AND j.reason NOT LIKE '%待验证%' AND j.reason NOT LIKE '%自称%' "
@@ -1660,11 +1739,11 @@ def push_pending(limit=5, no_send=False):
     rows = con.execute(
         'SELECT j.*, t.url, t.author, t.text, t.created_at FROM judgments j '
         'JOIN tweets t ON t.id=j.tweet_id LEFT JOIN pushes p ON p.tweet_id=j.tweet_id '
-        'WHERE p.tweet_id IS NULL AND j.relevant=1 '
+        'WHERE (p.tweet_id IS NULL OR (p.status=\'fail\' AND COALESCE(p.attempts,0)<3 '
+        'AND p.pushed_at>=?)) AND j.relevant=1 '
         'AND lower(t.author) NOT IN (SELECT author FROM blocked_users) AND (' + cond + ') '
-        'ORDER BY j.created_at ASC LIMIT ?', (min_stars, limit)).fetchall()
+        'ORDER BY j.created_at ASC LIMIT ?', (retry_since, min_stars, limit)).fetchall()
     sent = 0
-    since24 = (datetime.now(UTC) - timedelta(hours=24)).isoformat()
     for r in rows:
         tid = str(r['tweet_id'])
         ca = (r['ca'] or '').strip()
@@ -1684,14 +1763,14 @@ def push_pending(limit=5, no_send=False):
             dup = con.execute(
                 "SELECT 1 FROM pushes p2 JOIN judgments j2 ON j2.tweet_id=p2.tweet_id "
                 "JOIN tweets t2 ON t2.id=p2.tweet_id "
-                "WHERE p2.pushed_at>=? AND ("
+                "WHERE p2.pushed_at>=? AND p2.tweet_id<>? AND p2.status='ok' AND ("
                 "(?<>'' AND lower(j2.ca)=?) OR "
                 "(?<>'' AND lower(j2.project_handle)=?) OR "
                 "(?='' AND ?='' AND ?<>'' AND lower(j2.project_name)=?) OR "
                 "(?='' AND ?='' AND ?='' AND ?<>'' AND lower(t2.author)=?) OR "
                 "(?>0 AND j2.project_id=?)"
                 ") LIMIT 1",
-                (since24, ca, ca.lower(), handle, handle.lower(),
+                (since24, tid, ca, ca.lower(), handle, handle.lower(),
                  ca, handle, name, name.lower(),
                  ca, handle, name, author, author.lower(),
                  int(r['project_id'] or 0), int(r['project_id'] or 0))).fetchone()
@@ -1735,11 +1814,23 @@ def push_pending(limit=5, no_send=False):
         })
         ok = bool(resp.get('ok'))
         mid = str((resp.get('result') or {}).get('message_id', '')) if ok else ''
-        con.execute('INSERT OR REPLACE INTO pushes(tweet_id,chat_id,message_id,pushed_at,status) VALUES(?,?,?,?,?)',
-                    (tid, TG_CHAT, mid, now_iso(), 'ok' if ok else 'fail'))
+        if ok:
+            con.execute('INSERT OR REPLACE INTO pushes(tweet_id,chat_id,message_id,pushed_at,status) VALUES(?,?,?,?,?)',
+                        (tid, TG_CHAT, mid, now_iso(), 'ok'))
+        else:
+            con.execute(
+                'INSERT INTO pushes(tweet_id,chat_id,message_id,pushed_at,status,attempts) VALUES(?,?,?,?,?,1) '
+                'ON CONFLICT(tweet_id) DO UPDATE SET chat_id=excluded.chat_id, message_id=excluded.message_id, '
+                'pushed_at=excluded.pushed_at, status=\'fail\', '
+                'attempts=COALESCE(pushes.attempts,0)+1',
+                (tid, TG_CHAT, mid, now_iso(), 'fail'))
+            log('push fail %s: %.200s' % (tid, str(resp)[:200]))
         con.commit()
-        sent += 1
-        time.sleep(float(CFG['push']['rate_limit_sec']) if ok else 3)
+        if ok:
+            sent += 1
+            time.sleep(float(CFG['push']['rate_limit_sec']))
+        else:
+            time.sleep(3)
     con.close()
     if sent or no_send:
         log('push sent=%d dry=%s' % (sent, no_send))
@@ -1775,9 +1866,15 @@ def add_watch(con, arg, tweet_id=None, site=None):
         return None
     if handle and con.execute('SELECT 1 FROM blocked_users WHERE author=?', (handle.lower(),)).fetchone():
         return None
+    h_key = (handle or '').lower()
+    ca_key = (ca or '').lower()
+    name_key = (name or '').strip().lower()
     row = con.execute(
-        'SELECT id FROM watchlist WHERE (handle IS NOT NULL AND handle=?) OR (ca IS NOT NULL AND ca=?) LIMIT 1',
-        (handle, ca)).fetchone()
+        "SELECT id FROM watchlist WHERE "
+        "(handle IS NOT NULL AND lower(handle)=?) OR "
+        "(ca IS NOT NULL AND lower(ca)=?) OR "
+        "(?<>'' AND project_name IS NOT NULL AND lower(project_name)=?) LIMIT 1",
+        (h_key, ca_key, name_key, name_key)).fetchone()
     if row:
         if tweet_id:
             last = str(tweet_id)
@@ -1788,11 +1885,6 @@ def add_watch(con, arg, tweet_id=None, site=None):
         con.execute("UPDATE watchlist SET status='active' WHERE id=? AND status='paused'", (row['id'],))
         con.commit()
         return row['id']
-    if handle and not website:
-        try:
-            website = discover_website(handle)
-        except Exception:
-            website = None
     # 有来源推文就记下来源 ID；没有则留空，watch 会按 added_at 过滤，不回溯历史
     last_id = str(tweet_id) if tweet_id else None
     cur = con.execute(
@@ -1918,6 +2010,10 @@ def watch_once(push_events=True):
     if paused(con):
         con.close()
         return 0
+    if not budget_ok(con):
+        log('budget exceeded, skip watch')
+        con.close()
+        return 0
     rows = con.execute(
         "SELECT * FROM watchlist WHERE status='active' "
         "AND lower(handle) NOT IN (SELECT author FROM blocked_users)").fetchall()
@@ -1949,6 +2045,7 @@ def watch_once(push_events=True):
         q = 'from:' + w['handle'] + since
         cursor = ''
         pages = 0
+        complete = False
         try:
             while pages < 5:
                 code, data = tw_search(q, cursor)
@@ -1971,6 +2068,8 @@ def watch_once(push_events=True):
                     ex = con.execute('SELECT id FROM watch_events WHERE watch_id=? AND kind=? AND url=?',
                                      (w['id'], 'x_tweet', t.get('url'))).fetchone()
                     if ex:
+                        if not max_id or int(tid) > int(max_id):
+                            max_id = tid
                         continue
                     con.execute('INSERT INTO watch_events(watch_id,kind,detected_at,summary,url,pushed) VALUES(?,?,?,?,?,0)',
                                 (w['id'], 'x_tweet', now_iso(), (t.get('text') or '')[:300], t.get('url')))
@@ -1983,8 +2082,12 @@ def watch_once(push_events=True):
                 elif _provider() == 'tweetapi':
                     n_page = len(data.get('tweets') or [])
                     budget_add(con, x=float(CFG.get('tweetapi_unit_usd') or 0.00017), calls=1, tweets=n_page)
+                else:
+                    n_page = len(data.get('tweets') or [])
+                    budget_add(con, x=max(15, 15 * n_page) / 100000.0, calls=1, tweets=n_page)
                 pages += 1
                 if not data.get('has_next_page'):
+                    complete = True
                     break
                 cursor = data.get('next_cursor') or ''
                 if not cursor:
@@ -1992,10 +2095,16 @@ def watch_once(push_events=True):
                 time.sleep(0.5)
         except Exception:
             log('watch x fail: ' + traceback.format_exc()[:300])
-        if max_id and max_id != old_last:
+        if complete and max_id and max_id != old_last:
             con.execute('UPDATE watchlist SET last_tweet_id=? WHERE id=?', (max_id, w['id']))
             w['last_tweet_id'] = max_id
             con.commit()
+        elif not complete:
+            # 分页没走完就失败（或撞到5页上限）：不推进 last_tweet_id，
+            # 并恢复 last_checked，让下一轮重新扫描，避免永久漏掉更旧的页。
+            con.execute('UPDATE watchlist SET last_checked=? WHERE id=?', (w.get('last_checked'), w['id']))
+            con.commit()
+            log('watch incomplete @%s pages=%d' % (w['handle'], pages))
     # 官网变更监测已移除（2026-12-26）：只关注 X 推文，不抓取官网、不发 site_change 通知。
     if not push_events:
         con.close()
@@ -2004,7 +2113,9 @@ def watch_once(push_events=True):
     # push events：按项目分组，一个项目一条 AI 总结，避免一晚上多条刷屏
     events = con.execute(
         "SELECT e.*, w.project_name, w.handle FROM watch_events e JOIN watchlist w ON w.id=e.watch_id "
-        "WHERE e.pushed=0 ORDER BY e.watch_id, e.id ASC").fetchall()
+        "WHERE e.pushed=0 AND w.status='active' "
+        "AND (w.handle IS NULL OR lower(w.handle) NOT IN (SELECT author FROM blocked_users)) "
+        "ORDER BY e.watch_id, e.id ASC").fetchall()
     groups = {}
     for e in events:
         groups.setdefault(e['watch_id'], []).append(e)
@@ -2071,11 +2182,18 @@ def watch_update_summary(con):
             lines.append('   ' + _esc(u))
     lines.append('<i>共 %d 个项目，%d 个有更新</i>' % (len(rows), updated))
     text = '\n'.join(lines)
-    resp = notify(text, parse_mode='HTML')
-    if resp.get('ok'):
+    all_ok = True
+    for chunk in split_text(text, 3500):
+        resp = notify(chunk, parse_mode='HTML')
+        if not resp.get('ok'):
+            all_ok = False
+            break
+    if all_ok:
         for e in events:
             con.execute('UPDATE watch_events SET pushed=1 WHERE id=?', (e['id'],))
         con.commit()
+    else:
+        log('watchupd send fail; events remain pending')
     return text
 
 
@@ -2322,7 +2440,7 @@ def watch_open_summary(con, hours=72, no_send=False, today_only=False):
     def heading(it, idx=None):
         name = it['name'] or it['handle'] or '关注账号'
         h = ('%d. <b>%s</b>' % (idx, _esc(name))) if idx else ('• <b>%s</b>' % _esc(name))
-        if it['handle'] and name.lstrip('@').lower() != it['handle'].lower():
+        if it['handle']:
             h += ' · ' + x_handle_link(it['handle'])
         if it['notes'].strip():
             h += ' · 📝 ' + _esc(it['notes'].strip()[:80])
@@ -2338,51 +2456,115 @@ def watch_open_summary(con, hours=72, no_send=False, today_only=False):
         today_bj = now.astimezone(BJ).date()
         upcoming = [r for r in upcoming if r['open_time'] and r['open_time'].astimezone(BJ).date() == today_bj]
         tba, live, people, unknown = [], [], [], []
-        lines = ['📅 <b>今日待开放 · 已关注</b>',
-                 '<i>%s（北京时间）· 只列今天且有明确时间的公开开放</i>' % now.astimezone(BJ).strftime('%m-%d')]
+        head_title = '📅 <b>今日待开放 · 已关注</b>'
+        subtitle = '<i>%s（北京时间）· 只列今天且有明确时间的公开开放</i>' % now.astimezone(BJ).strftime('%m-%d')
         sections = [('🕒 <b>今天开放</b>', upcoming)]
-        if not upcoming:
-            lines.append('今天没有已关注项目的明确开放时间。')
+        empty_reason = '今天没有已关注项目的明确开放时间。' if not upcoming else ''
     else:
-        lines = ['⏰ <b>已关注 · 开放状态</b>',
-                 '<i>最近 %d 小时关注推文 · 以原推为准 · 共 %d 个账号</i>' % (hours, len(results))]
+        head_title = '⏰ <b>已关注 · 开放状态</b>'
+        subtitle = '<i>最近 %d 小时关注推文 · 以原推为准 · 共 %d 个账号</i>' % (hours, len(results))
         sections = [('🕒 <b>待开放 · 有明确时间</b>', upcoming),
                     ('⚪ <b>没开 · 未公布时间</b>', tba),
                     ('✅ <b>已开 / 已结束</b>', live),
                     ('👤 <b>人物（不是项目）</b>', people),
                     ('❔ <b>无法判断</b>', unknown)]
+        empty_reason = ''
+
+    # 先发一张紧凑的总览表，再按状态分组发明细（每组新气泡）。
+    table_items = upcoming + tba + live + people + unknown
+    table_limit = 40
+    shown_table = table_items[:table_limit]
+
+    def _vw(value):
+        return sum(2 if unicodedata.east_asian_width(ch) in ('W', 'F') else 1 for ch in str(value))
+
+    def _cell(value, width):
+        value = str(value or '').replace('\n', ' ').strip()
+        if _vw(value) > width:
+            clipped = ''
+            for ch in value:
+                if _vw(clipped + ch) > width - 1:
+                    break
+                clipped += ch
+            value = clipped + '…'
+        return value + ' ' * max(0, width - _vw(value))
+
+    status_word = {'upcoming': '待开放', 'tba': '没开', 'live': '已开',
+                   'person': '人物', 'unknown': '未知'}
+    lines = [head_title, subtitle]
+    if shown_table:
+        table_lines = [_cell('状态', 8) + _cell('项目', 20) + _cell('时间', 11)]
+        for it in shown_table:
+            nm = it['name'] or it['handle'] or ('#' + str(it['watch_id']))
+            if it['status'] == 'upcoming' and it.get('open_time'):
+                when = it['open_time'].astimezone(BJ).strftime('%m-%d %H:%M')
+            elif it['status'] == 'tba':
+                when = '未公布'
+            elif it['status'] == 'live':
+                when = '已开'
+            else:
+                when = '—'
+            table_lines.append(
+                _cell(status_word.get(it['status'], '未知'), 8) +
+                _cell(nm, 20) + _cell(when, 11))
+        lines.extend(['', '📊 <b>状态总览 · 北京时间</b>',
+                      '<pre>' + _esc('\n'.join(table_lines)) + '</pre>',
+                      '<i>点下方按钮可取消关注</i>'])
+        if len(table_items) > table_limit:
+            lines.append('…还有 %d 个账号未列入表格，/menu 查看全部' % (len(table_items) - table_limit))
+    elif empty_reason:
+        lines.append(empty_reason)
+    if today_only:
+        lines.extend(['', '全部关注状态：/watchopen'])
+    top_text = '\n'.join(lines)
+
+    detail_blocks = []
     for title, arr in sections:
         if not arr:
             continue
-        lines.append('')
-        lines.append(title)
+        block = [title]
         if arr is upcoming:
             for i, it in enumerate(arr[:15], 1):
-                lines.append(heading(it, i))
-                lines.append('   🕒 <b>%s（北京时间）</b>' % fmt_time(it['open_time'].isoformat()))
+                block.append(heading(it, i))
+                block.append('   🕒 <b>%s（北京时间）</b>' % fmt_time(it['open_time'].isoformat()))
                 if it['event']:
-                    lines.append('   🎯 ' + _esc(it['event']))
+                    block.append('   🎯 ' + _esc(it['event']))
                 if it['time_text']:
-                    lines.append('   📝 原文时间：' + _esc(it['time_text']))
-                lines.append('   🔗 ' + _esc(it['source_url']))
-                lines.append('   💬 原文：' + _esc(str(it['summary']).replace('\n', ' ')[:240]))
+                    block.append('   📝 原文时间：' + _esc(it['time_text']))
+                block.append('   🔗 ' + _esc(it['source_url']))
+                block.append('   💬 原文：' + _esc(str(it['summary']).replace('\n', ' ')[:240]))
         else:
             for it in arr:
-                lines.append(heading(it))
+                block.append(heading(it))
                 if it['detail']:
-                    lines.append('   ' + _esc(it['detail']))
+                    block.append('   ' + _esc(it['detail']))
                 if it['source_url']:
-                    lines.append('   🔗 ' + _esc(it['source_url']))
-            if arr is tba and not any(r['source_url'] for r in arr):
-                pass
-    text = '\n'.join(lines)
-    if today_only:
-        text += '\n\n全部关注状态：/watchopen'
-    if not no_send:
-        for chunk in split_text(text, 3500):
+                    block.append('   🔗 ' + _esc(it['source_url']))
+        detail_blocks.append('\n'.join(block))
+
+    text = top_text + (('\n\n' + '\n\n'.join(detail_blocks)) if detail_blocks else '')
+    if no_send:
+        return text
+    # 总览表 + 一键取消关注按钮；每个账号一个按钮。
+    kb = []
+    kb_row = []
+    for it in shown_table:
+        h = str(it.get('handle') or '').lstrip('@')
+        label = ('❌ 取消关注 @' + h) if h else ('❌ 取消关注 ' + str(it.get('name') or ('#' + str(it['watch_id'])))[:20])
+        kb_row.append({'text': label, 'callback_data': 'wu:%s' % it['watch_id']})
+        if len(kb_row) == 2:
+            kb.append(kb_row)
+            kb_row = []
+    if kb_row:
+        kb.append(kb_row)
+    notify(top_text, parse_mode='HTML',
+           reply_markup=({'inline_keyboard': kb} if kb else None))
+    for blk in detail_blocks:
+        for chunk in split_text(blk, 3500):
             notify(chunk, parse_mode='HTML')
-    log('watchopen accounts=%d upcoming=%d tba=%d live=%d people=%d unknown=%d' % (
-        len(results), len(upcoming), len(tba), len(live), len(people), len(unknown)))
+            time.sleep(0.4)
+    log('watchopen accounts=%d upcoming=%d tba=%d live=%d people=%d unknown=%d bubbles=%d' % (
+        len(results), len(upcoming), len(tba), len(live), len(people), len(unknown), 1 + len(detail_blocks)))
     return text
 
 
@@ -2462,14 +2644,14 @@ def digest_prelaunch_lines(con):
         )},
         {'role': 'user', 'content': json.dumps(items, ensure_ascii=False)},
     ]
-    code, resp = deepseek_json(messages, max_tokens=1500)
+    code, resp = deepseek_json(messages, max_tokens=1500, account=False)
     if code != '200' or not resp:
         log('prelaunch classifier failed code=%s' % code)
         return []
     usage = resp.get('usage') or {}
     try:
-        cost = ai_cost_cny(usage.get('prompt_tokens') or 0,
-                           usage.get('completion_tokens') or 0)
+        cost = float(usage.get('prompt_tokens') or 0) * 0.30 / 1e6 + \
+            float(usage.get('completion_tokens') or 0) * 1.20 / 1e6
         if cost > 0:
             budget_add(con, ai=cost)
     except Exception:
@@ -2536,6 +2718,13 @@ def digest_once(force=False, no_send=False, hours=6, slot_times=None, key_prefix
     times = CFG['digest']['times'] if slot_times is None else slot_times
     key = '%s:%s:%s' % (key_prefix, now.strftime('%Y-%m-%d'), slot)
     if not force:
+        if paused(con):
+            con.close()
+            return 0
+        if not budget_ok(con):
+            log('digest skipped: budget exceeded')
+            con.close()
+            return 0
         if slot not in times or now.minute > 5:
             con.close()
             return 0
@@ -2651,39 +2840,52 @@ def digest_once(force=False, no_send=False, hours=6, slot_times=None, key_prefix
             lines.append('…还有 %d 个项目未列出（共 %d 条）' % (len(proj_groups) - 20, rest))
     try:
         prelaunch = digest_prelaunch_lines(con)
-        if prelaunch:
-            lines.extend(prelaunch)
     except Exception:
+        prelaunch = []
         log('prelaunch section error: ' + traceback.format_exc()[:300])
+    # 每个大栏目单独一个气泡：主榜 / 还没开 / 费用。栏目内部再按 3500 字拆分。
+    budget_lines = ['💵 <b>今日费用</b>']
     b = budget_row(con)
-    lines.append('💰 今日花费：X $%.2f（USD） / AI ¥%.2f（RMB）' % (b['x_cost_usd'], b['ai_cost_usd']))
+    budget_lines.append('💰 今日花费：X $%.2f（USD） / AI $%.2f（USD）' % (b['x_cost_usd'], b['ai_cost_usd']))
     if CFG['budget'].get('enabled', True) and CFG['budget'].get('monthly_enabled', True):
         month = datetime.now(UTC).strftime('%Y-%m')
         mx, ma, mt = budget_month_totals(con, month)
-        lines.append('📅 本月：X $%.2f + AI ¥%.2f ≈ $%.2f / $%.2f（汇率 %.2f）' % (
-            mx, ma, mt, float(CFG['budget']['monthly_usd']), cny_per_usd()))
+        budget_lines.append('📅 本月：X $%.2f + AI $%.2f = $%.2f / $%.2f（USD）' % (
+            mx, ma, mt, float(CFG['budget']['monthly_usd'])))
     # 附上一条总结的跳转链接；发送成功后才把本条记为新的“上次总结”
     link, _last_at = summary_link(con)
     prev_mid = get_setting(con, 'last_summary_message_id') if link else ''
     if link:
         lines.insert(2, '↩️ 上次总结：点顶部引用跳转')
-    text = '\n'.join(lines)
+    bubbles = ['\n'.join(lines)]
+    if prelaunch:
+        prelaunch_text = '\n'.join(prelaunch).strip('\n')
+        if prelaunch_text:
+            bubbles.append(prelaunch_text)
+    bubbles.append('\n'.join(budget_lines))
+    text = '\n\n'.join(bubbles)
     if no_send:
         print(text)
         con.close()
         return 1
     first_resp = None
-    chunks = split_text(text, 3500)
+    all_ok = True
+    chunks = []
+    for bubble in bubbles:
+        chunks.extend(split_text(bubble, 3500))
     for i, chunk in enumerate(chunks):
         reply_to = int(prev_mid) if (i == 0 and str(prev_mid or '').isdigit()) else None
         resp = notify(chunk, parse_mode='HTML', reply_to_message_id=reply_to)
         if not resp.get('ok') and reply_to:
             resp = notify(chunk, parse_mode='HTML')
+        if not resp.get('ok'):
+            all_ok = False
+            log('digest chunk fail index=%d/%d' % (i + 1, len(chunks)))
         if first_resp is None:
             first_resp = resp
         if i < len(chunks) - 1:
             time.sleep(0.4)
-    ok = bool(first_resp and first_resp.get('ok'))
+    ok = bool(all_ok and first_resp and first_resp.get('ok'))
     if ok:
         set_setting(con, key, '1')
         remember_summary(con, first_resp, 'scheduled')
@@ -2835,6 +3037,7 @@ def since_summary(con, min_stars=0):
         lines.insert(2, '↩️ 上次总结：点顶部引用跳转')
     text = '\n'.join(lines)
     first_resp = None
+    all_ok = True
     chunks = split_text(text, 3500)
     prev_mid = get_setting(con, 'last_summary_message_id') if last_at else ''
     for i, chunk in enumerate(chunks):
@@ -2842,11 +3045,14 @@ def since_summary(con, min_stars=0):
         resp = notify(chunk, parse_mode='HTML', reply_to_message_id=reply_to)
         if not resp.get('ok') and reply_to:
             resp = notify(chunk, parse_mode='HTML')
+        if not resp.get('ok'):
+            all_ok = False
+            log('since chunk fail index=%d/%d' % (i + 1, len(chunks)))
         if first_resp is None:
             first_resp = resp
         if i < len(chunks) - 1:
             time.sleep(0.4)
-    if rows:
+    if rows and all_ok:
         remember_summary(con, first_resp, 'manual')
     return text
 
@@ -2912,7 +3118,7 @@ def unblock_author(con, handle):
 
 
 def show_watch_menu(chat_id, con, msg_id=None):
-    """发送/刷新关注列表管理菜单：一行一个项目，带暂停/恢复/删除按钮。"""
+    """发送/刷新关注列表管理菜单：一行一个项目，带暂停/恢复/取消关注按钮。"""
     rows = con.execute(
         "SELECT id,handle,ca,project_name,status,notes FROM watchlist "
         "WHERE status IN ('active','paused') ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, id").fetchall()
@@ -2920,14 +3126,18 @@ def show_watch_menu(chat_id, con, msg_id=None):
     if not rows:
         lines.append('（空）')
     for i, r in enumerate(rows, 1):
-        label = ('@' + r['handle']) if r['handle'] else (
-            (r['ca'][:8] + '…') if r['ca'] else '#%s' % r['id'])
-        lines.append('%d. %s %s%s' % (
-            i, label, r['project_name'] or '', '（已暂停）' if r['status'] == 'paused' else ''))
+        display = (r['project_name'] or '').strip().lstrip('@')
+        if not display:
+            display = r['handle'] or ((r['ca'][:8] + '…') if r['ca'] else '#%s' % r['id'])
+        line = '%d. <b>%s</b>' % (i, _esc(display))
+        if r['status'] == 'paused':
+            line += '（已暂停）'
+        line += '  ' + unfollow_link(r['id'])
+        lines.append(line)
         if r['handle']:
             lines.append('   🔗 https://x.com/%s' % r['handle'])
         if r['notes']:
-            lines.append('   📝 %s' % (r['notes'] or '')[:120])
+            lines.append('   📝 %s' % _esc((r['notes'] or '')[:120]))
     lines.append('共 %d 个' % len(rows))
     if len(rows) > 15:
         lines.append('只显示前 15 个，更多用 /list all')
@@ -2951,10 +3161,10 @@ def show_watch_menu(chat_id, con, msg_id=None):
     text = '\n'.join(lines)[:3500]
     if msg_id:
         return tg_call('editMessageText', {
-            'chat_id': chat_id, 'message_id': msg_id, 'text': text,
+            'chat_id': chat_id, 'message_id': msg_id, 'text': text, 'parse_mode': 'HTML',
             'reply_markup': markup, 'disable_web_page_preview': True})
     return tg_call('sendMessage', {
-        'chat_id': chat_id, 'text': text,
+        'chat_id': chat_id, 'text': text, 'parse_mode': 'HTML',
         'reply_markup': markup, 'disable_web_page_preview': True})
 
 
@@ -2966,6 +3176,9 @@ def three_star_batch_once(force=False, no_send=False):
     interval = int(push.get('three_star_batch_interval_sec', 3600))
     topn = int(push.get('three_star_batch_top', 10))
     con = connect()
+    if not force and paused(con):
+        con.close()
+        return 0
     now_ts = time.time()
     last = float(get_setting(con, 'cand3:last_ts', '0') or 0)
     if not force and last and now_ts - last < interval:
@@ -3152,12 +3365,13 @@ def finish_countdown(chat_id, mid, stop, th, final_text):
                                     'text': final_text[:3500]})
 
 
-def add_watch_with_progress(chat_id, con, arg, site=None, pm=None, show_menu=True):
+def add_watch_with_progress(chat_id, con, arg, site=None, pm=None, show_menu=True, tweet_id=None):
     """Add a watch with a visible countdown so slow network/API calls don't look stuck."""
-    label = str(arg or '项目')[:80]
+    label = str(arg or ('这条推文' if tweet_id else '项目'))[:80]
     resp = tg_call('sendMessage', {
         'chat_id': str(chat_id),
         'text': '⏳ 正在添加 %s…\n倒计时 15 秒' % _esc(label),
+        'parse_mode': 'HTML',
         'disable_web_page_preview': 'true',
     })
     mid = str((resp.get('result') or {}).get('message_id') or '')
@@ -3171,14 +3385,15 @@ def add_watch_with_progress(chat_id, con, arg, site=None, pm=None, show_menu=Tru
                 return
             shown = ('⏳ 正在添加 %s… 约 %d 秒' % (_esc(label), left)) if left else (
                 '⏳ 正在添加 %s… 还在处理，请稍等' % _esc(label))
-            tg_call('editMessageText', {'chat_id': str(chat_id), 'message_id': mid, 'text': shown})
+            tg_call('editMessageText', {
+                'chat_id': str(chat_id), 'message_id': mid, 'text': shown, 'parse_mode': 'HTML'})
 
     th = None
     if mid:
         th = threading.Thread(target=ticker, daemon=True)
         th.start()
     try:
-        wid = add_watch(con, arg, site=site)
+        wid = add_watch(con, arg, site=site, tweet_id=tweet_id)
     finally:
         stop.set()
         if th:
@@ -3186,7 +3401,7 @@ def add_watch_with_progress(chat_id, con, arg, site=None, pm=None, show_menu=Tru
     if mid:
         final = ('✅ 已关注 #%s：%s' % (wid, _esc(label))) if wid else ('❌ 添加失败：%s' % _esc(label))
         tg_call('editMessageText', {'chat_id': str(chat_id), 'message_id': mid,
-                                    'text': final[:3500]})
+                                    'text': final[:3500], 'parse_mode': 'HTML'})
     if wid and show_menu:
         if pm:
             show_watch_menu(chat_id, con, int(pm))
@@ -3267,6 +3482,20 @@ def handle_update(con, u):
             return
         if text.startswith('/start'):
             payload = text[len('/start'):].strip()
+            if payload.lower().startswith('unfollow_'):
+                try:
+                    wid = int(payload.split('_', 1)[1])
+                except Exception:
+                    wid = 0
+                row = con.execute(
+                    'SELECT id,handle,project_name FROM watchlist WHERE id=?', (wid,)).fetchone()
+                if row:
+                    label = ('@' + row['handle']) if row['handle'] else ('#' + str(row['id']))
+                    delete_watch(con, wid)
+                    bot_reply(chat_id, '已取消关注 %s' % label)
+                else:
+                    bot_reply(chat_id, '这个关注项已经取消过了')
+                return
             if payload.lower().startswith('watch_'):
                 handle = payload[6:].strip().lstrip('@')
                 if re.match(r'^[A-Za-z0-9_]{1,15}$', handle):
@@ -3289,7 +3518,16 @@ def handle_update(con, u):
             show_watch_menu(chat_id, con)
         elif text.startswith('/watchupd'):
             # 立刻刷新关注列表，汇总成一条进度（不逐条刷屏）
-            watch_update_summary(con)
+            mid, stop, th = start_countdown(chat_id, '正在刷新关注列表并汇总', seconds=30)
+            ok = False
+            try:
+                watch_update_summary(con)
+                ok = True
+            except Exception:
+                log('watchupd fail: ' + traceback.format_exc()[:300])
+            finally:
+                finish_countdown(chat_id, mid, stop, th,
+                                 '✅ 关注列表已刷新，见下方' if ok else '❌ 刷新失败，请稍后再试')
         elif text.startswith('/today'):
             mid, stop, th = start_countdown(chat_id, '正在整理今天已关注项目的开放时间', seconds=30)
             ok = False
@@ -3342,7 +3580,7 @@ def handle_update(con, u):
                                     show_menu=False)
         elif text.startswith('/unwatch'):
             arg = text[len('/unwatch'):].strip().lstrip('@')
-            con.execute("UPDATE watchlist SET status='paused' WHERE lower(handle)=lower(?) OR ca=? OR CAST(id AS TEXT)=?",
+            con.execute("UPDATE watchlist SET status='paused' WHERE lower(handle)=lower(?) OR lower(ca)=lower(?) OR CAST(id AS TEXT)=?",
                         (arg, arg, arg))
             con.commit()
             bot_reply(chat_id, '已暂停：%s' % arg)
@@ -3352,7 +3590,7 @@ def handle_update(con, u):
                 bot_reply(chat_id, '用法：/delwatch @handle 或 0xCA 或 id')
                 return
             row = con.execute(
-                "SELECT id,handle,ca FROM watchlist WHERE lower(handle)=lower(?) OR ca=? OR CAST(id AS TEXT)=? LIMIT 1",
+                "SELECT id,handle,ca FROM watchlist WHERE lower(handle)=lower(?) OR lower(ca)=lower(?) OR CAST(id AS TEXT)=? LIMIT 1",
                 (arg, arg, arg)).fetchone()
             if not row:
                 bot_reply(chat_id, '没找到：%s' % arg)
@@ -3443,7 +3681,7 @@ def handle_update(con, u):
             b = budget_row(con)
             qs = con.execute('SELECT * FROM query_state ORDER BY query_id').fetchall()
             lines = ['状态 %s' % datetime.now(BJ).strftime('%m-%d %H:%M'),
-                     '今日花费 X $%.2f（USD） / AI ¥%.2f（RMB）' % (b['x_cost_usd'], b['ai_cost_usd'])]
+                     '今日花费 X $%.2f（USD） / AI $%.2f（USD）' % (b['x_cost_usd'], b['ai_cost_usd'])]
             for q in qs:
                 lines.append('%s last=%s' % (q['query_id'], q['last_run_at'] or '-'))
             bot_reply(chat_id, '\n'.join(lines))
@@ -3455,10 +3693,10 @@ def handle_update(con, u):
             daily_on = bool(bg.get('enabled', True)) and bool(bg.get('daily_enabled', True))
             monthly_on = bool(bg.get('enabled', True)) and bool(bg.get('monthly_enabled', True))
             bot_reply(chat_id, '\n'.join([
-                '今日 X $%.4f（USD） / AI ¥%.4f（RMB） / 调用 %d / 推文 %d' % (
+                '今日 X $%.4f（USD） / AI $%.4f（USD） / 调用 %d / 推文 %d' % (
                     b['x_cost_usd'], b['ai_cost_usd'], b['calls'], b['tweets']),
-                '本月：X $%.2f + AI ¥%.2f ≈ $%.2f / $%.2f（汇率 %.2f）' % (
-                    mx, ma, mt, float(bg['monthly_usd']), cny_per_usd()),
+                '本月：X $%.2f + AI $%.2f = $%.2f / $%.2f（USD）' % (
+                    mx, ma, mt, float(bg['monthly_usd'])),
                 '日上限：' + (('$%.2f' % float(bg['daily_usd'])) if daily_on else '已关闭'),
                 '月上限：' + (('$%.2f' % float(bg['monthly_usd'])) if monthly_on else '已关闭'),
             ]))
@@ -3583,11 +3821,9 @@ def handle_update(con, u):
             tg_call('answerCallbackQuery', {'callback_query_id': cq['id'], 'text': '已在关注列表'})
         elif data.startswith('w:'):
             tid = data[2:]
-            wid = add_watch(con, '', tweet_id=tid)
-            tg_call('answerCallbackQuery', {'callback_query_id': cq['id'], 'text': '已关注'})
-            if wid:
-                bot_reply(chat_id, '已加入关注列表 #%s（来源推文 %s）' % (wid, tid))
-            else:
+            tg_call('answerCallbackQuery', {'callback_query_id': cq['id'], 'text': '正在关注…'})
+            wid = add_watch_with_progress(chat_id, con, '', tweet_id=tid, show_menu=False)
+            if not wid:
                 bot_reply(chat_id, '这条没识别到项目/合约，可以用 /watch @handle 手动加')
         elif data.startswith('i:'):
             tid = data[2:]
@@ -3636,9 +3872,12 @@ def handle_update(con, u):
                 wid = int(data[3:])
             except Exception:
                 wid = 0
+            row = con.execute('SELECT id,handle FROM watchlist WHERE id=?', (wid,)).fetchone()
             n = delete_watch(con, wid)
+            label = (('@' + row['handle']) if row and row['handle'] else ('#' + str(wid)))
             tg_call('answerCallbackQuery', {
-                'callback_query_id': cq['id'], 'text': '已删除' if n >= 0 else '没找到'})
+                'callback_query_id': cq['id'],
+                'text': ('已取消关注 ' + label) if n >= 0 else '没找到'})
             show_watch_menu(chat_id, con, msg_id)
         elif data.startswith('wp:'):
             try:
@@ -3655,6 +3894,33 @@ def handle_update(con, u):
             else:
                 tg_call('answerCallbackQuery', {'callback_query_id': cq['id'], 'text': '没找到'})
             show_watch_menu(chat_id, con, msg_id)
+        elif data.startswith('wu:'):
+            try:
+                wid = int(data[3:])
+            except Exception:
+                wid = 0
+            row = con.execute(
+                'SELECT id,handle,status,project_name FROM watchlist WHERE id=?', (wid,)).fetchone()
+            if not row:
+                tg_call('answerCallbackQuery', {'callback_query_id': cq['id'], 'text': '没找到'})
+            else:
+                label = ('@' + row['handle']) if row['handle'] else ('#' + str(row['id']))
+                n = delete_watch(con, wid)
+                msg = ('已取消关注 %s' % label) if n >= 0 else '没找到'
+                tg_call('answerCallbackQuery', {'callback_query_id': cq['id'], 'text': msg[:200]})
+                bot_reply(chat_id, msg)
+                # 只移掉刚点的那个按钮，其他账号还能继续取消关注。
+                markup = (cq.get('message') or {}).get('reply_markup') or {}
+                old_kb = markup.get('inline_keyboard') or []
+                new_kb = []
+                for kb_row in old_kb:
+                    kept = [b for b in kb_row if not (isinstance(b, dict) and b.get('callback_data') == data)]
+                    if kept:
+                        new_kb.append(kept)
+                if new_kb != old_kb:
+                    tg_call('editMessageReplyMarkup', {
+                        'chat_id': chat_id, 'message_id': msg_id,
+                        'reply_markup': {'inline_keyboard': new_kb}})
         elif data.startswith('wn:'):
             try:
                 wid = int(data[3:])
@@ -3722,10 +3988,15 @@ def bot_loop():
             for u in r.get('result', []):
                 offset = int(u['update_id']) + 1
                 con = connect()
+                started = time.monotonic()
                 try:
                     handle_update(con, u)
                 finally:
                     con.close()
+                elapsed = time.monotonic() - started
+                if elapsed >= 2:
+                    kind = 'callback' if u.get('callback_query') else 'message'
+                    log('bot %s took %.1fs' % (kind, elapsed))
             con = connect()
             set_setting(con, 'tg_offset', str(offset))
             con.close()

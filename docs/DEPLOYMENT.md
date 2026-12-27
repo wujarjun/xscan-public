@@ -26,7 +26,7 @@ cd xscan-public
 cp config.example.json config.json
 chmod 600 config.json
 #    编辑 config.json：填 twitter key、deepseek key、telegram token/chat_id/bot_username
-#    17 条当前查询都在（示例 16 条启用、Q5 关闭）；想先省额度可只留 1–2 条 enabled=true
+#    19 条当前查询都在（示例 18 条启用、Q5 关闭）；想先省额度可只留 1–2 条 enabled=true
 
 # 3) 离线/接口校验（会消耗少量 API 额度）
 python3 xscan.py --check-config                # 用 XSCAN_CONFIG 可指定别的路径
@@ -115,7 +115,7 @@ notepad config.json
 - `deepseek.api_key`、`deepseek.model`（默认 `deepseek-flash`）
 - `telegram.bot_token`、`telegram.chat_id`、顶层 `bot_username`
 - 可选：顶层 `allowed_user_ids`（bot 在群里时建议填自己的 Telegram 数字 ID）
-- 关键词 `queries`（17 条当前查询；示例 16 条启用、Q5 关闭；其中 Q14–Q18 是 X Layer 抗量子专题；可按需关闭更多）
+- 关键词 `queries`（19 条当前查询；示例 18 条启用、Q5 关闭；Q14–Q18 是 X Layer 抗量子专题，Q19–Q20 是通用发射关键词；可按需关闭更多）
 
 ### 2.2 自检和前台运行
 
@@ -207,15 +207,15 @@ Remove-Item .\config.json  # 如果你确认不再保留密钥；也可以先备
   "model": "你的模型名",
   "thinking": "",
   "json_mode": true,
-  "price_input_cny_per_million": 0,
-  "price_output_cny_per_million": 0
+  "price_input_usd_per_million": 0,
+  "price_output_usd_per_million": 0
 }
 ```
 
 - 必须兼容 OpenAI 的 `chat/completions`，返回 `choices[0].message.content` 为 JSON 文本（或 `json_mode:false` 时也能解析 JSON）。
 - 支持 `response_format` 就保留 `json_mode:true`；否则设 `false`。
 - DeepSeek 默认使用 `thinking:"disabled"`；其他接口若拒绝 `thinking`，设为空字符串。
-- 价格字段只用于本地预算估算；用别的模型请按人民币每百万 token 填，或者填 0 表示不估算。
+- 价格字段只用于本地预算估算；用别的模型请按美元每百万 token 填，或者填 0 表示不估算。默认是 deepseek-flash 的 USD 峰值价 0.30 / 1.20。
 
 ## 4. 常见问题
 
@@ -230,7 +230,7 @@ Remove-Item .\config.json  # 如果你确认不再保留密钥；也可以先备
 | 任务不跑 | Windows: `Get-ScheduledTaskInfo -TaskName XScan` 看 LastRunTime/LastTaskResult；确认 Python 路径和目录没移动。Linux: `systemctl status xscan` |
 | Windows 闪窗/无窗口 | 计划任务用 `pythonw.exe`；`run-windows.cmd` 本身是前台调试窗口 |
 | 改配置后没生效 | 大多数配置需重启：Linux `systemctl restart xscan`，Windows 停/启任务；采集查询每轮热读 |
-| 费用或余额提醒 | 见 `/budget`；预算不是硬上限；AI 按 `deepseek.price_*` 估算 |
+| 费用或余额提醒 | 见 `/budget`；预算不是硬上限；AI 与 X 都以 USD 估算 |
 
 ## 5. 安全摘要
 

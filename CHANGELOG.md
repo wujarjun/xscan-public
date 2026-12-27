@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.4 — 2026-12-27
+
+- Synced the current scanner with the 12-26/12-27 improvements: per-section digest bubbles, `/watchopen` status table with per-account unfollow buttons, inline `/menu` unfollow links and bold project names, and optional `requests` keep-alive for faster Telegram calls (curl fallback remains).
+- Added Q19–Q20 generic launch-action / launch-soon queries. Example configs now contain 19 queries (18 enabled; Q5 disabled).
+- Corrected cost accounting: AI and X costs are both USD; `deepseek.price_input_usd_per_million` / `price_output_usd_per_million` are configurable (default 0.30 / 1.20). All DeepSeek calls are charged to the budget, including retries.
+- Reliability: retry malformed judge responses once and mark permanent failures; safe pagination high-water updates; push failure retries (max 3 in 30 minutes, `pushes.attempts`); `/watchupd` split messages and countdown; pause respects automatic summaries; case-insensitive watch dedupe; paused/blocked watches no longer leak queued events.
+- Removed the obsolete `budget.cny_per_usd` setting from example configs.
+
 ## 0.2.3 — 2026-12-26
 
 - Added five X Layer post-quantum topic queries (Q14–Q18): X Layer quantum news, quantum launchpads, ML-DSA/SLH-DSA verification stack, known projects (QORBIT/LambFun/Goantum/QFoundry/PQCX/PQ20/QINX/vectdotfun), and OKX anti-quantum identity SBT.

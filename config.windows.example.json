@@ -16,8 +16,8 @@
     "temperature": 0.2,
     "batch_size": 10,
     "max_output_tokens": 800,
-    "price_input_cny_per_million": 0.3,
-    "price_output_cny_per_million": 1.2
+    "price_input_usd_per_million": 0.3,
+    "price_output_usd_per_million": 1.2
   },
   "telegram": {
     "bot_token": "PASTE_TELEGRAM_BOT_TOKEN",
@@ -30,8 +30,7 @@
     "alert_ratio": 0.8,
     "enabled": true,
     "daily_enabled": false,
-    "monthly_enabled": true,
-    "cny_per_usd": 7.2
+    "monthly_enabled": true
   },
   "queries": [
     {
@@ -178,6 +177,24 @@
       "probe": true,
       "query": "(\"抗量子身份\" OR \"抗量子 SBT\" OR \"quantum identity SBT\" OR \"post-quantum SBT\" OR \"一键升级抗量子\") -filter:replies -filter:retweets",
       "initial_lookback_sec": 259200
+    },
+    {
+      "id": "Q19",
+      "name": "launch_action_generic",
+      "interval_sec": 600,
+      "enabled": true,
+      "probe": true,
+      "initial_lookback_sec": 86400,
+      "query": "(\"launch a coin\" OR \"launch a token\" OR \"launch your coin\" OR \"launch your token\" OR \"launch coins\" OR \"launch tokens\") filter:blue_verified -filter:replies -filter:retweets -airdrop -giveaway -\"technical analysis\" -predictions -\"wallet watch\""
+    },
+    {
+      "id": "Q20",
+      "name": "launch_soon_generic",
+      "interval_sec": 600,
+      "enabled": true,
+      "probe": true,
+      "initial_lookback_sec": 86400,
+      "query": "(\"we're launching soon\" OR \"we are launching soon\" OR \"launches open\" OR \"launch opens\" OR \"launching soon\") (coin OR token OR launchpad) filter:blue_verified -filter:replies -filter:retweets -airdrop -giveaway"
     }
   ],
   "push": {

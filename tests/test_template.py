@@ -40,10 +40,10 @@ def main():
     check(cfg["deepseek"]["api_key"].startswith("PASTE_"), "example AI key is a placeholder")
     check(cfg["telegram"]["bot_token"].startswith("PASTE_"), "example bot token is a placeholder")
     check(cfg["telegram"]["chat_id"].startswith("PASTE_"), "example chat id is a placeholder")
-    check(cfg["queries"] and len(cfg["queries"]) == 17, "example has 17 starter queries")
-    check(sum(1 for q in cfg["queries"] if q.get("enabled")) == 16
+    check(cfg["queries"] and len(cfg["queries"]) == 19, "example has 19 starter queries")
+    check(sum(1 for q in cfg["queries"] if q.get("enabled")) == 18
           and next(q for q in cfg["queries"] if q["id"] == "Q5")["enabled"] is False,
-          "example keeps current queries (16 enabled, Q5 off)")
+          "example keeps current queries (18 enabled, Q5 off)")
     ids = [q["id"] for q in cfg["queries"]]
     check(len(ids) == len(set(ids)), "query ids are unique")
     check(all(len(q["query"]) <= 512 for q in cfg["queries"]), "all example queries <= 512 chars")

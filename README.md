@@ -22,11 +22,11 @@
 - **Telegram**：单条高分推送、6 小时定时总结、**24 小时总结**、关注列表、/since、/last
 - **关注列表**：`/watch @handle`，每个账号的新推文自动汇总；支持备注、暂停、屏蔽
 - **待开放状态**：`/watchopen [小时]` 把所有关注账号分成 待开放 / 没开 / 已开 / 人物 / 无法判断；`/today` 只看今天待开放
-- **预算**：记录 X API 与 AI 用量/费用，可设日/月上限；AI 费人民币、X 费美元，月上限按汇率折算比较
+- **预算**：记录 X API 与 AI 用量/费用，可设日/月上限；AI 与 X 费用都以 USD 估算和比较；关注总结、开放状态等临时 AI 调用也计入
 - **关键词治理**：`/miss <推文>` 漏推分析、候选关键词 `/kw list|ok|no|report`
 - **自检**：`--check-config`（不联网）、`--selftest`（真调用）、`--once --no-send`（真抓取/判读，不发 TG）
 
-> 模板自带当前线上的 17 条查询（16 条启用、Q5 关闭），内容和启用状态与现用配置一致；其中 Q14–Q18 是 X Layer 抗量子专题查询。若想先省 API 额度，可以先把更多查询设为 `enabled:false`，只留 1–2 条试跑。
+> 模板自带当前线上的 19 条查询（18 条启用、Q5 关闭），内容和启用状态与现用配置一致；其中 Q14–Q18 是 X Layer 抗量子专题查询，Q19–Q20 是通用发射 / 发射台关键词。若想先省 API 额度，可以先把更多查询设为 `enabled:false`，只留 1–2 条试跑。
 
 ## 快速开始
 
@@ -34,7 +34,7 @@
 
 - Linux（systemd 一键安装）或 **Windows 10/11**（`run-windows.cmd` / `install-windows.ps1`；见下方和 [部署文档](docs/DEPLOYMENT.md)）
 - Python **3.10+**、`curl`
-- 不需要安装任何第三方 Python 包
+- 核心只用标准库 + `curl`；推荐装 `requests` 以启用 Telegram 长连接（没有也会自动走 curl）
 
 ```bash
 python3 --version
@@ -70,11 +70,11 @@ chmod 600 config.json
 
 - `deepseek.thinking`：DeepSeek 默认 `"disabled"`。如果换的 OpenAI-compatible 端点不接受 `thinking`，设为 `""`。
 - `deepseek.json_mode`：默认 `true`。如果端点不支持 `response_format: {"type":"json_object"}`，设 `false`。
-- `deepseek.price_input_cny_per_million` / `price_output_cny_per_million`：用于预算估算、告警和门禁，按你的模型价格改。
+- `deepseek.price_input_usd_per_million` / `price_output_usd_per_million`：用于 USD 预算估算、告警和门禁，按你的模型价格改；默认是 deepseek-flash 峰时价 0.30 / 1.20。
 - `paths`：安装脚本默认使用 `/var/lib/xscan/xscan.db`、`/var/log/xscan`、`/var/lib/xscan`。
 - `digest.times`：6 小时总结的发送时间（默认 `00:00 / 06:00 / 12:00 / 18:00`，北京时间）。
 - `digest.daily_times`：24 小时总结的发送时间（默认 `["08:00"]`）。设成 `[]` 关闭自动 24h。
-- `budget`：月/日上限；`daily_enabled` / `monthly_enabled` 控制是否启用；`cny_per_usd` 是把 AI 的人民币费用折算成 USD 用于预算比较的固定汇率（默认 7.2，不是实时汇率）。
+- `budget`：月/日上限（USD）；`daily_enabled` / `monthly_enabled` 控制是否启用。旧配置的 `cny_per_usd` 已不再使用。
 - `watchlist.interval_sec`：关注账号刷新间隔，默认 900 秒。
 
 #### 关键词示例
@@ -103,7 +103,7 @@ chmod 600 config.json
 - `query` 直接传给提供方的 advanced search，用 X 搜索语法；单条建议不超过 512 字符（`--check-config` 会拦）。
 - `interval_sec` 至少 10 秒。套餐的 rate limit 由服务方收费/限流，模板不会替你买套餐。
 - `enabled: false` 暂停该查询；先少量试跑可降低费用。
-- `id` 必须唯一定位这条查询；模板内置的 17 条（Q1–Q18，无 Q7）可以删、改、替换。
+- `id` 必须唯一定位这条查询；模板内置的 19 条（Q1–Q20，无 Q7）可以删、改、替换。
 
 **Twitter API 提供方说明**
 
@@ -245,7 +245,7 @@ xscan-public/
 
 - **不要提交 `config.json`**：`.gitignore` 已忽略；示例配置只有 `PASTE_...` 占位符。
 - 服务器上建议 `chmod 600 config.json`；`install.sh` 设为 `xscan:xscan` 0600，并让服务有 `/etc/xscan` 写权限，以支持 `/kw ok` 更新动态关键词。
-- **预算不是全局硬上限**：采集/判读前会检查预算，关注列表刷新、`/watchopen`、`/today`、`/watchsum`、`/kw report` 等临时 AI 调用仍可能继续消费。它是费用提醒和采集门禁，不是钱包或账单的硬性上限。
+- **预算不是全局硬上限**：采集/判读/watch 和自动摘要前会检查预算，但 `/watchopen`、`/today`、`/watchsum`、`/kw report` 等临时 AI 调用仍可能继续消费。它是费用提醒和采集门禁，不是钱包或账单的硬性上限。
 - 日志、SQLite DB 在 `paths` 指定目录；DB 首次启动自动建表，无需手动导入。
 - 这是研究辅助工具；AI 判读和项目时间可能错，任何资金行动前看原推并自行核对。
 - 关键词搜索依赖提供方；搜索 API 可能漏推，没有任何工具能保证 100% 覆盖。模板的原推链接和 `/miss` 就是为核查准备的。
@@ -270,7 +270,7 @@ python3 tests/test_template.py
 | `deepseek: ...` | `api_base` 是否包含完整 `/chat/completions`；模型名；不支持 `thinking` 时设为空；不支持 JSON mode 时 `json_mode:false` |
 | 长时间没新推文 | `queries` 是否启用/语法是否兼容；`interval_sec` 是否太长；提供方返回码看 journalctl |
 | 总结没发 | `digest.times` / `digest.daily_times` 是北京时间；只在对应小时内前 5 分钟触发；可直接 `/digest` / `/digest24` 测试 |
-| 费用估错 | AI 价格在 `deepseek.price_*` 修改；X API 按提供方实际账单；预算数值只是估算 |
+| 费用估错 | AI 价格在 `deepseek.price_*_usd_per_million` 修改；X API 按提供方实际账单；预算数值只是估算 |
 
 ## 给 AI 助手的导入方式
 
